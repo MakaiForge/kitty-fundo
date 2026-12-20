@@ -26,7 +26,7 @@ cd /home/cas/kitty
 Depois de publicar o repositório:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<voce>/kitty-fundo/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kitty-cunston/kitty-fundo/main/bootstrap.sh | bash
 ```
 
 O `bootstrap.sh` baixa o repositório para `~/kitty` (ou `KITTY_FUNDO_DIR`), executa o
