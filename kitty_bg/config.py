@@ -47,6 +47,7 @@ class Config:
     webp_frame: str = "first"  # quadro usado quando WebP animado vira fundo estático
     background_max_width: int = 1920
     background_max_height: int = 1080
+    language: str = "en"
     terminal: dict | None = None
 
     def normalized(self) -> "Config":
@@ -85,6 +86,7 @@ class Config:
             webp_frame=webp_frame,
             background_max_width=background_max_width,
             background_max_height=background_max_height,
+            language=str(getattr(self, "language", "en") or "en"),
             terminal=terminal,
         )
 
@@ -197,6 +199,7 @@ def load_config() -> Config:
         webp_frame=str(data.get("webp_frame", "first")),
         background_max_width=int(data.get("background_max_width", 1920)),
         background_max_height=int(data.get("background_max_height", 1080)),
+        language=str(data.get("language", "en")),
         terminal=data.get("terminal") or {},
     )
     cfg = cfg.normalized()

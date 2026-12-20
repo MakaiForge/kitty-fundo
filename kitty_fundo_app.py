@@ -58,6 +58,10 @@ from kitty_bg.manager import (  # noqa: E402
     list_registered_windows, register_current_window, apply_to_selector, list_kitty_pids,
 )
 from kitty_bg.diagnostics import collect_diagnostics, log, log_event  # noqa: E402
+from kitty_bg import i18n  # noqa: E402
+
+# tradução global (padrão: inglês; muda na GUI)
+t = i18n.tr
 from kitty_bg.terminal_tweaks import (
     prompt_presets, build_prompt_block, apply_prompt_block, remove_prompt_block,
     fun_commands, command_statuses, is_installed, apply_hook_block, detect_hook_state,
@@ -164,6 +168,8 @@ class MainWindow(QMainWindow):
         self._icon = make_icon()
         self.setWindowIcon(self._icon)
         self.cfg = load_config()
+        # idioma: config salva -> padrão (inglês)
+        i18n.set_language(getattr(self.cfg, "language", None) or i18n.DEFAULT_LANGUAGE)
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -182,8 +188,21 @@ class MainWindow(QMainWindow):
         title.setObjectName("title")
         header.addWidget(title)
         header.addStretch()
+
+        # seletor de idioma com bandeiras
+        lang_label = QLabel(t("Idioma") + ":")
+        header.addWidget(lang_label)
+        self.lang_combo = QComboBox()
+        self.lang_combo.setToolTip(t("Idioma"))
+        for code, name, flag in i18n.LANGS:
+            self.lang_combo.addItem(f"{flag} {name}", code)
+        idx = self.lang_combo.findData(i18n.get_language())
+        if idx >= 0:
+            self.lang_combo.setCurrentIndex(idx)
+        self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
+        header.addWidget(self.lang_combo)
         layout.addLayout(header)
-        subtitle = QLabel("Fundo aleatório por janela do Kitty (sem interferir nas outras).")
+        subtitle = QLabel(t("Fundo aleatório por janela do Kitty (sem interferir nas outras)."))
         subtitle.setObjectName("muted")
         layout.addWidget(subtitle)
 
@@ -197,7 +216,7 @@ class MainWindow(QMainWindow):
         self._build_terminal_tab()
         self._build_shortcuts_tab()
 
-        self.status = QLabel("Pronto.")
+        self.status = QLabel(t("Pronto."))
         self.status.setObjectName("muted")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -224,17 +243,17 @@ class MainWindow(QMainWindow):
         v.setSpacing(10)
         v.setContentsMargins(10,10,10,10)
 
-        v.addWidget(QLabel("Pasta das fotos:"))
+        v.addWidget(QLabel(t("Pasta das fotos:")))
         row = QHBoxLayout()
         self.folder_input = QLineEdit(self.cfg.pasta)
-        self.folder_input.setPlaceholderText("Selecione a pasta com imagens...")
+        self.folder_input.setPlaceholderText(t("Selecione a pasta com imagens..."))
         row.addWidget(self.folder_input)
-        btn_browse = QPushButton("Escolher")
+        btn_browse = QPushButton(t("Escolher"))
         btn_browse.clicked.connect(self.browse_folder)
         row.addWidget(btn_browse)
         v.addLayout(row)
 
-        v.addWidget(QLabel("Escurecimento:"))
+        v.addWidget(QLabel(t("Escurecimento:")))
         row2 = QHBoxLayout()
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setMinimum(0)
@@ -248,14 +267,14 @@ class MainWindow(QMainWindow):
         v.addLayout(row2)
 
         row3 = QHBoxLayout()
-        row3.addWidget(QLabel("Modo de exibição do fundo:"))
+        row3.addWidget(QLabel(t("Modo de exibição do fundo:")))
         self.bg_layout_combo = QComboBox()
         self._bg_layout_options = [
-            ("scaled", "Esticar (pode distorcer)"),
-            ("cscaled", "Ajustar (mantém proporção)"),
-            ("centered", "Centralizar"),
-            ("tiled", "Ladrilho"),
-            ("clamped", "Original (sem escalar)"),
+            ("scaled", t("Esticar (pode distorcer)")),
+            ("cscaled", t("Ajustar (mantém proporção)")),
+            ("centered", t("Centralizar")),
+            ("tiled", t("Ladrilho")),
+            ("clamped", t("Original (sem escalar)")),
         ]
         for key, label in self._bg_layout_options:
             self.bg_layout_combo.addItem(label, key)
@@ -267,15 +286,15 @@ class MainWindow(QMainWindow):
         v.addLayout(row3)
 
         webp_row = QHBoxLayout()
-        webp_row.addWidget(QLabel("Quadro do WebP animado ao usar como fundo estático:"))
+        webp_row.addWidget(QLabel(t("Quadro do WebP animado ao usar como fundo estático:")))
         self.webp_frame_combo = QComboBox()
-        self.webp_frame_combo.addItem("Primeiro quadro", "first")
-        self.webp_frame_combo.addItem("Quadro do meio", "middle")
-        self.webp_frame_combo.addItem("Último quadro", "last")
+        self.webp_frame_combo.addItem(t("Primeiro quadro"), "first")
+        self.webp_frame_combo.addItem(t("Quadro do meio"), "middle")
+        self.webp_frame_combo.addItem(t("Último quadro"), "last")
         webp_idx = max(0, self.webp_frame_combo.findData(getattr(self.cfg, "webp_frame", "first")))
         self.webp_frame_combo.setCurrentIndex(webp_idx)
         webp_row.addWidget(self.webp_frame_combo)
-        self.btn_webp_play = QPushButton("Reproduzir WebP animado…")
+        self.btn_webp_play = QPushButton(t("Reproduzir WebP animado…"))
         self.btn_webp_play.clicked.connect(self.play_animated_webp)
         webp_row.addWidget(self.btn_webp_play)
         v.addLayout(webp_row)
@@ -284,7 +303,7 @@ class MainWindow(QMainWindow):
         webp_hint.setWordWrap(True)
         v.addWidget(webp_hint)
 
-        self.preview = QLabel("Prévia: selecione uma pasta")
+        self.preview = QLabel(t("Prévia: selecione uma pasta"))
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(180)
         self.preview.setMaximumHeight(320)
@@ -301,11 +320,11 @@ class MainWindow(QMainWindow):
 
         btn_row = QHBoxLayout()
         for text, fn in [
-            ("Nova prévia", self.update_preview),
-            ("Trocar fundo desta janela", self.apply_now),
+            (t("Nova prévia"), self.update_preview),
+            (t("Trocar fundo desta janela"), self.apply_now),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); btn_row.addWidget(b)
-        self.btn_save = QPushButton("Salvar")
+        self.btn_save = QPushButton(t("Salvar"))
         self.btn_save.setObjectName("primary")
         self.btn_save.clicked.connect(self.save)
         btn_row.addWidget(self.btn_save)
@@ -313,9 +332,9 @@ class MainWindow(QMainWindow):
 
         btn_row2 = QHBoxLayout()
         for text, fn in [
-            ("Diagnóstico", self.show_diagnostics),
-            ("Instalar/atualizar hook (auto)", self.install_hook),
-            ("Aplicar remote control", self.apply_remote_control),
+            (t("Diagnóstico"), self.show_diagnostics),
+            (t("Instalar/atualizar hook (auto)"), self.install_hook),
+            (t("Aplicar remote control"), self.apply_remote_control),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); btn_row2.addWidget(b)
         v.addLayout(btn_row2)
@@ -324,12 +343,12 @@ class MainWindow(QMainWindow):
         rot_box = QFrame()
         rot_box.setFrameShape(QFrame.Shape.StyledPanel)
         rot_v = QVBoxLayout(rot_box)
-        rot_v.addWidget(QLabel("Rotação automática (global)"))
+        rot_v.addWidget(QLabel(t("Rotação automática (global)")))
         rot_row = QHBoxLayout()
-        self.rotate_enabled = QCheckBox("Ativar troca automática")
+        self.rotate_enabled = QCheckBox(t("Ativar troca automática"))
         self.rotate_enabled.setChecked(bool(self.cfg.auto_rotate_enabled))
         rot_row.addWidget(self.rotate_enabled)
-        rot_row.addWidget(QLabel("Intervalo:"))
+        rot_row.addWidget(QLabel(t("Intervalo:")))
         self.rotate_minutes = QComboBox()
         for m in [1, 5, 10, 15, 20, 30, 60]:
             self.rotate_minutes.addItem(f"{m} min", m)
@@ -343,25 +362,25 @@ class MainWindow(QMainWindow):
         rot_v.addLayout(rot_row)
         rot_btns = QHBoxLayout()
         for text, fn in [
-            ("Aplicar rotação", self.apply_rotation),
-            ("Parar rotação", self.disable_rotation),
-            ("Status rotação", self.refresh_rotation_status),
+            (t("Aplicar rotação"), self.apply_rotation),
+            (t("Parar rotação"), self.disable_rotation),
+            (t("Status rotação"), self.refresh_rotation_status),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); rot_btns.addWidget(b)
         rot_v.addLayout(rot_btns)
         v.addWidget(rot_box)
 
         v.addStretch()
-        self.tabs.addTab(tab, "Configuração")
+        self.tabs.addTab(tab, t("Configuração"))
 
     # ---------------- windows tab ----------------
     def _build_windows_tab(self):
         tab = QWidget()
         v = QVBoxLayout(tab)
-        v.addWidget(QLabel("Janelas detectadas (registry local). Use os botões para trocar fundo por terminal."))
+        v.addWidget(QLabel(t("Janelas detectadas (registry local). Use os botões para trocar fundo por terminal.")))
 
         self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["Slot", "Window ID", "PID", "Status", "Última imagem", "Atualizado"])
+        self.table.setHorizontalHeaderLabels([t("Slot"), t("Window ID"), t("PID"), t("Status"), t("Última imagem"), t("Atualizado")])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -369,29 +388,29 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout()
         for text, fn in [
-            ("Atualizar lista", self.refresh_windows),
-            ("Trocar fundo do selecionado", self.apply_selected_slot),
-            ("Trocar fundo de TODOS", self.apply_all),
-            ("Abrir terminal de teste", self.open_test_terminal),
+            (t("Atualizar lista"), self.refresh_windows),
+            (t("Trocar fundo do selecionado"), self.apply_selected_slot),
+            (t("Trocar fundo de TODOS"), self.apply_all),
+            (t("Abrir terminal de teste"), self.open_test_terminal),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); row.addWidget(b)
         v.addLayout(row)
 
-        hint = QLabel("Dica: abra novas janelas do kitty após instalar o hook; cada uma será registrada automaticamente (slot 1..N).")
+        hint = QLabel(t("Dica: abra novas janelas do kitty após instalar o hook; cada uma será registrada automaticamente (slot 1..N)."))
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         v.addWidget(hint)
-        self.tabs.addTab(tab, "Terminais")
+        self.tabs.addTab(tab, t("Terminais"))
 
     # ---------------- neofetch tab ----------------
     def _build_neofetch_tab(self):
         tab = QWidget()
         v = QVBoxLayout(tab)
-        v.addWidget(QLabel("NeoKit: foto + informações do sistema (substitui neofetch). Ajuste a foto/tamanho/efeito e veja o preview."))
+        v.addWidget(QLabel(t("NeoKit: foto + informações do sistema (substitui neofetch). Ajuste a foto/tamanho/efeito e veja o preview.")))
         form = QGridLayout()
         self.nf_source = QLineEdit(self.cfg.neofetch_source)
-        self.nf_source.setPlaceholderText("Vazio = usar pasta principal do Kitty Fundo")
-        btn_src = QPushButton("Escolher pasta…")
+        self.nf_source.setPlaceholderText(t("Vazio = usar pasta principal do Kitty Fundo"))
+        btn_src = QPushButton(t("Escolher pasta…"))
         btn_src.clicked.connect(self.browse_neofetch_source)
         self.nf_output = QLineEdit(self.cfg.neofetch_output or "/tmp/neofetch_bg.png")
         self.nf_size = QLineEdit(self.cfg.neofetch_size or "250px")
@@ -419,15 +438,15 @@ class MainWindow(QMainWindow):
 
         actions = QHBoxLayout()
         for text, fn in [
-            ("Nova prévia", self.update_neofetch_preview),
-            ("Aplicar NeoKit agora", self.apply_neofetch_now),
-            ("Salvar config NeoKit", self.save_neofetch_config),
-            ("Usar pasta principal", lambda: (self.nf_source.setText(""), self.update_neofetch_preview())),
+            (t("Nova prévia"), self.update_neofetch_preview),
+            (t("Aplicar NeoKit agora"), self.apply_neofetch_now),
+            (t("Salvar config NeoKit"), self.save_neofetch_config),
+            (t("Usar pasta principal"), lambda: (self.nf_source.setText(""), self.update_neofetch_preview())),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); actions.addWidget(b)
         v.addLayout(actions)
 
-        self.nf_preview = QLabel("Prévia NeoKit")
+        self.nf_preview = QLabel(t("Prévia NeoKit"))
         self.nf_preview.setMinimumHeight(220)
         self.nf_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.nf_preview.setFrameShape(QFrame.Shape.StyledPanel)
@@ -438,7 +457,7 @@ class MainWindow(QMainWindow):
         self.nf_info.setObjectName("muted")
         self.nf_info.setWordWrap(True)
         v.addWidget(self.nf_info)
-        self.tabs.addTab(tab, "NeoKit")
+        self.tabs.addTab(tab, t("NeoKit"))
 
     def browse_neofetch_source(self):
         path = QFileDialog.getExistingDirectory(self, "Escolher pasta de fotos (NeoKit)", os.path.expanduser("~"))
@@ -1031,25 +1050,25 @@ class MainWindow(QMainWindow):
     def _build_shortcuts_tab(self):
         tab = QWidget()
         v = QVBoxLayout(tab)
-        v.addWidget(QLabel("Atalhos (keybinds do Kitty). Formato: uma linha por atalho:  tecla = alvo"))
-        v.addWidget(QLabel("alvo: all (todos), current (janela atual), ou número do slot (1,2,3...)"))
+        v.addWidget(QLabel(t("Atalhos (keybinds do Kitty). Formato: uma linha por atalho:  tecla = alvo")))
+        v.addWidget(QLabel(t("alvo: all (todos), current (janela atual), ou número do slot (1,2,3...)")))
         self.keybinds_edit = QTextEdit()
         self.keybinds_edit.setPlainText(self._keybinds_to_text(self.cfg.keybinds or default_keybinds()))
         v.addWidget(self.keybinds_edit)
 
         row = QHBoxLayout()
         for text, fn in [
-            ("Restaurar padrão", self.reset_keybinds),
-            ("Salvar e gerar keybinds", self.save_keybinds),
+            (t("Restaurar padrão"), self.reset_keybinds),
+            (t("Salvar e gerar keybinds"), self.save_keybinds),
         ]:
             b = QPushButton(text); b.clicked.connect(fn); row.addWidget(b)
         v.addLayout(row)
 
-        self.keybinds_info = QLabel("Arquivo: ~/.config/kitty/kitty_fundo_keybinds.conf (incluído no kitty.conf)")
+        self.keybinds_info = QLabel(t("Arquivo: ~/.config/kitty/kitty_fundo_keybinds.conf (incluído no kitty.conf)"))
         self.keybinds_info.setObjectName("muted")
         self.keybinds_info.setWordWrap(True)
         v.addWidget(self.keybinds_info)
-        self.tabs.addTab(tab, "Atalhos")
+        self.tabs.addTab(tab, t("Atalhos"))
 
     def _on_term_setting_changed(self, *_):
         try:
@@ -1373,6 +1392,27 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.status.setText(f'Erro ao salvar NeoKit: {e}')
 
+    # ---------------- idioma ----------------
+    def _on_language_changed(self, *_):
+        code = self.lang_combo.currentData()
+        i18n.set_language(code)
+        try:
+            self.cfg.language = i18n.get_language()
+            save_config(self.cfg)
+        except Exception:
+            pass
+        self._apply_language_to_widgets()
+
+    def _apply_language_to_widgets(self):
+        """Reaplica textos traduzíveis sem reconstruir a janela."""
+        self.setWindowTitle("Kitty Fundo")
+        # chaves-fonte (catálogo traduz por idioma)
+        names = ["Configuração", "Terminais", "NeoKit", "Terminal", "Atalhos"]
+        for i in range(self.tabs.count()):
+            if i < len(names):
+                self.tabs.setTabText(i, t(names[i]))
+        self.status.setText(t("Pronto."))
+
     # ---------------- tray ----------------
     def _setup_tray(self):
         self.tray = QSystemTrayIcon(self._icon, self)
@@ -1461,6 +1501,9 @@ class MainWindow(QMainWindow):
             auto_rotate_minutes=int(self.rotate_minutes.currentData()) if hasattr(self, 'rotate_minutes') and self.rotate_minutes.currentData() is not None else self.cfg.auto_rotate_minutes,
             background_layout=(self.bg_layout_combo.currentData() if hasattr(self, 'bg_layout_combo') else getattr(self.cfg, 'background_layout', 'scaled')),
             webp_frame=(self.webp_frame_combo.currentData() if hasattr(self, 'webp_frame_combo') else getattr(self.cfg, 'webp_frame', 'first')),
+            background_max_width=getattr(self.cfg, 'background_max_width', 1920),
+            background_max_height=getattr(self.cfg, 'background_max_height', 1080),
+            language=i18n.get_language(),
             terminal=(self._collect_terminal_settings() if hasattr(self, '_collect_terminal_settings') else (self.cfg.terminal or {})),
         )
         return cfg.normalized()
