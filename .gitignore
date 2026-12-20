@@ -1,0 +1,14 @@
+# Arquivos gerados em tempo de execução / caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Artefatos locais / empacotados
+kitty.zip
+*.zip
+*.tar.gz
+*.log
+
+# Estado local de teste
+.venv/
+node_modules/

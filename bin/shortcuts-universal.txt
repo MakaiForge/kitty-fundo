@@ -1,0 +1,74 @@
+# kitty_fundo - atalhos universais
+# Use estes scripts para bindar no seu WM/DE:
+# Ctrl+Alt+W -> Kitty Fundo - Trocar todos: /home/cas/kitty/bin/kitty-fundo-all.sh
+# Ctrl+Alt+1 -> Kitty Fundo - Trocar slot 1: /home/cas/kitty/bin/kitty-fundo-slot1.sh
+# Ctrl+Alt+2 -> Kitty Fundo - Trocar slot 2: /home/cas/kitty/bin/kitty-fundo-slot2.sh
+# Ctrl+Alt+3 -> Kitty Fundo - Trocar slot 3: /home/cas/kitty/bin/kitty-fundo-slot3.sh
+# Ctrl+Alt+4 -> Kitty Fundo - Trocar slot 4: /home/cas/kitty/bin/kitty-fundo-slot4.sh
+# Ctrl+Alt+5 -> Kitty Fundo - Trocar slot 5: /home/cas/kitty/bin/kitty-fundo-slot5.sh
+# Ctrl+Alt+6 -> Kitty Fundo - Trocar slot 6: /home/cas/kitty/bin/kitty-fundo-slot6.sh
+# Ctrl+Alt+7 -> Kitty Fundo - Trocar slot 7: /home/cas/kitty/bin/kitty-fundo-slot7.sh
+# Ctrl+Alt+8 -> Kitty Fundo - Trocar slot 8: /home/cas/kitty/bin/kitty-fundo-slot8.sh
+# Ctrl+Alt+9 -> Kitty Fundo - Trocar slot 9: /home/cas/kitty/bin/kitty-fundo-slot9.sh
+# Ctrl+Alt+0 -> Kitty Fundo - Trocar slot 10: /home/cas/kitty/bin/kitty-fundo-slot10.sh
+
+# i3/sway (~/.config/i3/config ou ~/.config/sway/config):
+# bindsym Ctrl+Mod1+w exec /home/cas/kitty/bin/kitty-fundo-all.sh
+# bindsym Ctrl+Mod1+1 exec /home/cas/kitty/bin/kitty-fundo-slot1.sh
+# bindsym Ctrl+Mod1+2 exec /home/cas/kitty/bin/kitty-fundo-slot2.sh
+# bindsym Ctrl+Mod1+3 exec /home/cas/kitty/bin/kitty-fundo-slot3.sh
+# bindsym Ctrl+Mod1+4 exec /home/cas/kitty/bin/kitty-fundo-slot4.sh
+# bindsym Ctrl+Mod1+5 exec /home/cas/kitty/bin/kitty-fundo-slot5.sh
+# bindsym Ctrl+Mod1+6 exec /home/cas/kitty/bin/kitty-fundo-slot6.sh
+# bindsym Ctrl+Mod1+7 exec /home/cas/kitty/bin/kitty-fundo-slot7.sh
+# bindsym Ctrl+Mod1+8 exec /home/cas/kitty/bin/kitty-fundo-slot8.sh
+# bindsym Ctrl+Mod1+9 exec /home/cas/kitty/bin/kitty-fundo-slot9.sh
+# bindsym Ctrl+Mod1+0 exec /home/cas/kitty/bin/kitty-fundo-slot10.sh
+
+# Hyprland (~/.config/hypr/hyprland.conf):
+# bind = CTRL ALT, W, exec, /home/cas/kitty/bin/kitty-fundo-all.sh
+# bind = CTRL ALT, 1, exec, /home/cas/kitty/bin/kitty-fundo-slot1.sh
+# bind = CTRL ALT, 2, exec, /home/cas/kitty/bin/kitty-fundo-slot2.sh
+# bind = CTRL ALT, 3, exec, /home/cas/kitty/bin/kitty-fundo-slot3.sh
+# bind = CTRL ALT, 4, exec, /home/cas/kitty/bin/kitty-fundo-slot4.sh
+# bind = CTRL ALT, 5, exec, /home/cas/kitty/bin/kitty-fundo-slot5.sh
+# bind = CTRL ALT, 6, exec, /home/cas/kitty/bin/kitty-fundo-slot6.sh
+# bind = CTRL ALT, 7, exec, /home/cas/kitty/bin/kitty-fundo-slot7.sh
+# bind = CTRL ALT, 8, exec, /home/cas/kitty/bin/kitty-fundo-slot8.sh
+# bind = CTRL ALT, 9, exec, /home/cas/kitty/bin/kitty-fundo-slot9.sh
+# bind = CTRL ALT, 0, exec, /home/cas/kitty/bin/kitty-fundo-slot10.sh
+
+# sxhkd (~/.config/sxhkd/sxhkdrc):
+# ctrl+alt+w
+#     /home/cas/kitty/bin/kitty-fundo-all.sh
+#
+# ctrl+alt+1
+#     /home/cas/kitty/bin/kitty-fundo-slot1.sh
+#
+# ctrl+alt+2
+#     /home/cas/kitty/bin/kitty-fundo-slot2.sh
+#
+# ctrl+alt+3
+#     /home/cas/kitty/bin/kitty-fundo-slot3.sh
+#
+# ctrl+alt+4
+#     /home/cas/kitty/bin/kitty-fundo-slot4.sh
+#
+# ctrl+alt+5
+#     /home/cas/kitty/bin/kitty-fundo-slot5.sh
+#
+# ctrl+alt+6
+#     /home/cas/kitty/bin/kitty-fundo-slot6.sh
+#
+# ctrl+alt+7
+#     /home/cas/kitty/bin/kitty-fundo-slot7.sh
+#
+# ctrl+alt+8
+#     /home/cas/kitty/bin/kitty-fundo-slot8.sh
+#
+# ctrl+alt+9
+#     /home/cas/kitty/bin/kitty-fundo-slot9.sh
+#
+# ctrl+alt+0
+#     /home/cas/kitty/bin/kitty-fundo-slot10.sh
+#
