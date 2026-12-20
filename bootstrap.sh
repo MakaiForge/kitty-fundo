@@ -8,7 +8,7 @@
 #   KITTY_FUNDO_DIR=/opt/kitty bash bootstrap.sh
 set -euo pipefail
 
-REPO_URL="${1:-${KITTY_FUNDO_REPO:-https://github.com/kitty-cunston/kitty-fundo.git}}"
+REPO_URL="${1:-${KITTY_FUNDO_REPO:-https://github.com/MakaiForge/kitty-fundo.git}}"
 INSTALL_DIR="${KITTY_FUNDO_DIR:-$HOME/kitty}"
 
 say() { printf '\033[1;36m[bootstrap]\033[0m %s\n' "$*"; }

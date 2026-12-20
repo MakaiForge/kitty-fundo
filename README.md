@@ -20,7 +20,7 @@
 Cole no terminal do seu PC:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kitty-cunston/kitty-fundo/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/MakaiForge/kitty-fundo/main/bootstrap.sh | bash
 ```
 
 O comando baixa o projeto para `~/kitty`, instala as dependências do seu sistema e
@@ -57,7 +57,7 @@ cd /home/cas/kitty
 Depois de publicar o repositório:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kitty-cunston/kitty-fundo/main/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/MakaiForge/kitty-fundo/main/bootstrap.sh | bash
 ```
 
 O `bootstrap.sh` baixa o repositório para `~/kitty` (ou `KITTY_FUNDO_DIR`), executa o
