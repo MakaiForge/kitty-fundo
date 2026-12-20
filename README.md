@@ -196,3 +196,30 @@ Para instalar somente DNFdragora e o suporte COPR pela linha de comando:
 ```
 
 O COPR `erikmn/dnf-ui` é um repositório de terceiros, habilitado explicitamente pelo script. DNFdragora e DNF UI são aplicativos separados; se um não funcionar bem na versão do Fedora instalada, o outro permanece disponível.
+
+## Estrutura do projeto
+
+```
+kitty_fundo_cli.py     CLI principal (apply, status, diagnose, relocate, rotate, ...)
+kitty_bg/              núcleo Python
+  config.py            configuração (~/.config/kitty_fundo/config.json)
+  paths.py             launcher estável (~/.local/bin/kfundo) + location.json
+  picker.py            escolha/escurecimento/redimensionamento das fotos
+  kitty_ctl.py         detecção de janelas e comandos do kitty (remote control)
+  manager.py           aplica fundo por janela/slot/all
+  neokit.py            "fetch" com foto + infos do sistema
+  rotation.py          rotação automática (systemd --user)
+  terminal_tweaks.py   hook do shell, prompt e blocos gerenciados
+  diagnostics.py       log e diagnóstico
+kitty_fundo_app.py     GUI (PyQt6) opcional
+bin/                   scripts dos atalhos globais
+install.py / install.sh / bootstrap.sh   instalação local e remota
+debug_*.py             scripts de depuração (referência)
+kitty_src/             cópia da árvore do app (referência)
+```
+
+## Uso livre
+
+Este projeto é gratuito e feito para ser aberto: baixe, use, altere e compartilhe à vontade.
+Não há cobrança nem intenção de restringir o uso. Se quiser um destino explícito para o código,
+domínio público é a intenção do autor.
