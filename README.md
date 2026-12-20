@@ -1,5 +1,36 @@
 # Kitty Fundo (por janela, sem daemon)
 
+<p align="center">
+  <img src="icone.png" alt="Kitty Fundo" width="256">
+</p>
+
+<p align="center">
+  <b>Fundo de tela aleatório por janela no Kitty</b> · Python · Linux · sem daemon
+</p>
+
+<p align="center">
+  <a href="#instalação-remota-github-um-comando"><img alt="Instalar com um comando" src="https://img.shields.io/badge/instalar-1%20comando-2ea44f?style=for-the-badge&logo=gnubash&logoColor=white"></a>
+  <img alt="Distros" src="https://img.shields.io/badge/distros-Arch%20%7C%20Debian%2FUbuntu%20%7C%20Fedora%20%7C%20openSUSE-1793d1?style=for-the-badge&logo=linux&logoColor=white">
+  <img alt="Python" src="https://img.shields.io/badge/python-3-3776ab?style=for-the-badge&logo=python&logoColor=white">
+  <img alt="Uso livre" src="https://img.shields.io/badge/uso-livre-8a2be2?style=for-the-badge">
+</p>
+
+## Instalar em um comando
+
+Cole no terminal do seu PC:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kitty-cunston/kitty-fundo/main/bootstrap.sh | bash
+```
+
+O comando baixa o projeto para `~/kitty`, instala as dependências do seu sistema e
+configura tudo (launcher, hook do shell, atalhos e keybinds do kitty). Funciona em
+**Arch, Debian/Ubuntu, Fedora e openSUSE**. Depois:
+
+```bash
+kfundo status
+```
+
 Sistema em **Python** para definir fundo aleatório no Kitty, com comportamento por janela:
 - cada janela do Kitty recebe uma foto diferente;
 - abrir uma nova janela **não** troca o fundo das janelas já abertas;
