@@ -54,7 +54,10 @@ def register_current_window() -> dict:
                 rec["apply_count"] = int(old.get("apply_count", 0))
             except Exception:
                 pass
-        path.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # escrita atomica (tmp+replace): shells concorrentes nao leem JSON truncado
+        _tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        _tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _tmp.replace(path)
         rec["registry_file"] = str(path)
         rec["ok"] = True
     else:
@@ -108,24 +111,41 @@ def cleanup_registry() -> list[str]:
             except Exception:
                 pass
             continue
-        # Instância viva mas antiga/incontrolável: sem listen_on e sem socket.
-        # Mantê-la envenena apply --all/timer. Só remove quando NÃO é a janela atual.
-        listen_on = str(data.get("listen_on") or "").strip()
-        sock = f"/tmp/kitty_fundo-{pid}.sock"
-        has_usable_listen = bool(listen_on and not listen_on.startswith("fd:"))
-        has_socket = os.path.exists(sock)
-        env = kitty_env()
-        is_current = str(env.get("KITTY_PID")) == str(pid) and str(env.get("KITTY_WINDOW_ID")) == str(data.get("window_id"))
-        if (not has_usable_listen) and (not has_socket) and not is_current:
-            try:
-                p.unlink()
-                removed.append(str(p))
-            except Exception:
-                pass
     return removed
 
 
-def list_registered_windows(*, cleanup: bool = True) -> list[dict]:
+def _window_belongs_to_pid(kitty_pid: str | int | None, window_id: str | int | None) -> bool:
+    """True se a janela existe na instancia kitty_pid (via remote control).
+
+    Registro fantasma tem PID de uma instancia kitty mas window_id de OUTRA
+    (window_ids sao por-instancia: 1,2,3...). 'apply --all' agrupava janelas
+    de instancias distintas e o registro contaminado falhava para sempre
+    ('PID ausente ou morto'), envenenando rotacao/all. Sem prova contraria
+    (remote control indisponivel), mantem o registro (nao apaga na duvida).
+    """
+    if not kitty_pid or window_id is None or str(window_id) == "":
+        return True
+    try:
+        from .kitty_ctl import list_kitty_windows
+        res = list_kitty_windows()
+    except Exception:
+        return True
+    if not res.get("ok"):
+        return True
+    # so considera prova o que o remote control nao alcancou: se a instancia
+    # do registro nem aparece nas janelas vivas, o registro e fantasma.
+    seen_pids = {str(w.get("kitty_pid")) for w in res.get("windows", []) if w.get("kitty_pid")}
+    if str(kitty_pid) not in seen_pids:
+        return False
+    return any(
+        str(w.get("kitty_pid")) == str(kitty_pid) and str(w.get("window_id")) == str(window_id)
+        for w in res.get("windows", [])
+    )
+
+
+def list_registered_windows(*, cleanup: bool = True, validate_live: bool = True) -> list[dict]:
+    # validate_live=False: so limpa PIDs mortos (sem chamar o remote control).
+    # Usado por `status`, que so precisa mostrar o registry, nao apagar registros.
     if cleanup:
         cleanup_registry()
     ensure_registry()
@@ -137,6 +157,21 @@ def list_registered_windows(*, cleanup: bool = True) -> list[dict]:
             continue
         data["registry_file"] = str(p)
         data["alive"] = _pid_alive(data.get("kitty_pid"))
+        listen_on = str(data.get("listen_on") or "").strip()
+        has_usable_listen = bool(listen_on and not listen_on.startswith("fd:"))
+        has_socket = os.path.exists(f"/tmp/kitty_fundo-{data.get('kitty_pid')}.sock")
+        env = kitty_env()
+        is_current = str(env.get("KITTY_PID")) == str(data.get("kitty_pid")) and str(env.get("KITTY_WINDOW_ID")) == str(data.get("window_id"))
+        # Registro fantasma: window_id de OUTRA instancia kitty colado neste PID
+        # (apply --all agrupou janelas de instancias distintas). O PID esta vivo
+        # mas a janela nao existe NELE -> remove e nao envenena rotacao/all.
+        if validate_live and not is_current and not _window_belongs_to_pid(data.get("kitty_pid"), data.get("window_id")):
+            try:
+                p.unlink()
+            except Exception:
+                pass
+            continue
+        data["controllable"] = has_usable_listen or has_socket or is_current
         rows.append(data)
     # ordena por created_at (estável) e depois por window_id
     rows.sort(key=lambda r: (float(r.get("created_at", 0)), int(str(r.get("window_id") or 0))))
@@ -161,7 +196,28 @@ def get_window_by_slot(slot: int) -> dict | None:
     for r in rows:
         if int(r.get("slot", -1)) == int(slot):
             return r
+    # fallback: janela viva descoberta por remote control (hook pode não ter registrado)
+    for r in _live_window_records():
+        if int(r.get("slot", -1)) == int(slot):
+            return r
     return None
+
+
+def _live_window_records() -> list[dict]:
+    """Janelas abertas agora, descobertas via remote control (não dependem do hook)."""
+    from .kitty_ctl import list_kitty_windows
+    result = list_kitty_windows()
+    rows = []
+    for i, w in enumerate(result.get("windows", []), start=1):
+        rows.append({
+            "window_id": w.get("window_id"),
+            "kitty_pid": w.get("kitty_pid"),
+            "listen_on": w.get("listen_on"),
+            "title": w.get("title"),
+            "cwd": w.get("cwd"),
+            "slot": i,
+        })
+    return rows
 
 
 def resolve_target(selector: str | None) -> dict:
@@ -170,7 +226,17 @@ def resolve_target(selector: str | None) -> dict:
     if selector is None or selector == "current":
         return {"mode": "current", "window_id": env.get("KITTY_WINDOW_ID"), "kitty_pid": env.get("KITTY_PID")}
     if selector == "all":
-        return {"mode": "all", "windows": list_registered_windows(cleanup=True)}
+        # live primeiro; registry só complementa sem duplicar window_id
+        live = _live_window_records()
+        seen = {str(w.get("window_id")) for w in live}
+        merged = list(live)
+        for reg in list_registered_windows(cleanup=True):
+            wid = str(reg.get("window_id"))
+            if wid in seen:
+                continue
+            seen.add(wid)
+            merged.append(reg)
+        return {"mode": "all", "windows": merged}
     s = str(selector).strip()
     if s.isdigit():
         w = get_window_by_slot(int(s))
@@ -191,8 +257,17 @@ def apply_to_window_record(rec: dict, image_path: str, layout: str = "scaled") -
     layout = str(layout or "scaled").strip().lower() or "scaled"
     result = {"ok": False, "window_id": window_id, "kitty_pid": kitty_pid, "slot": rec.get("slot"), "errors": []}
 
-    # 1) kitten @ com match por window id (melhor; não afeta outras janelas)
+    # 0) completa listen_on a partir de janelas vivas (mesmo window_id) se o registro não tiver
     listen_on = (listen_on or "").strip() or None
+    if not listen_on or str(listen_on).startswith("fd:"):
+        for w in _live_window_records():
+            if str(w.get("window_id")) == str(window_id):
+                lo = str(w.get("listen_on") or "").strip()
+                if lo and not lo.startswith("fd:"):
+                    listen_on = lo
+                    break
+
+    # 1) kitten @ com match por window id (melhor; não afeta outras janelas)
     usable_listen = bool(listen_on and not str(listen_on).startswith("fd:"))
     has_tty = False
     try:
@@ -212,53 +287,48 @@ def apply_to_window_record(rec: dict, image_path: str, layout: str = "scaled") -
             result["errors"].append(f"kitten @ falhou: {(r.stderr or r.stdout).strip()}")
         except Exception as e:
             result["errors"].append(f"kitten @ exceção: {e}")
-    elif kitten and window_id and not (usable_listen or has_tty):
-        result["errors"].append("kitten @ pulado (sem TTY/listen_on utilizável); usando fallback por PID")
 
-    # 2) fallback por SIGUSR1 no PID alvo.
-    # Seguro quando o PID alvo é um processo kitty separado (multi-instância).
-    # Em single-instance (mesmo PID, várias window_ids), SIGUSR1 recarrega o processo todo:
-    # só usamos se o alvo for a janela atual OU se não houver outra window registrada no mesmo PID.
+    # 2) fallback: socket por PID ou qualquer socket em /tmp, sempre com --match id.
+    # O match por window id é seguro mesmo com PID compartilhado (single-instance);
+    # o risco antigo era SIGUSR1 sem match, que recarregava todas as janelas.
     env = kitty_env()
     if kitty_pid and _pid_alive(kitty_pid):
-        same_pid_windows = [w for w in list_registered_windows(cleanup=False) if str(w.get("kitty_pid")) == str(kitty_pid)]
-        is_current = str(env.get("KITTY_PID")) == str(kitty_pid) and str(env.get("KITTY_WINDOW_ID")) == str(window_id)
-        shared_pid_risk = len(same_pid_windows) > 1 and not is_current
-        if shared_pid_risk:
-            result["errors"].append(
-                f"PID {kitty_pid} é compartilhado por {len(same_pid_windows)} janelas (single-instance?) e sem kitten @; "
-                "não enviei SIGUSR1 para não afetar outras janelas"
-            )
-        else:
+        socks: list[str] = []
+        own = f"/tmp/kitty_fundo-{kitty_pid}.sock"
+        if os.path.exists(own):
+            socks.append(own)
+        for s in sorted(Path("/tmp").glob("kitty_fundo-*.sock")):
+            if str(s) not in socks:
+                socks.append(str(s))
+        sock_errs = []
+        for sock in socks:
             try:
-                # tenta socket por PID (evita escrever background.conf global -> watch_conf afetaria todos)
-                sock = f"/tmp/kitty_fundo-{kitty_pid}.sock"
-                if kitten and window_id and os.path.exists(sock):
-                    r = _run([kitten, "@", "--to", f"unix:{sock}", "set-background-image", "--match", f"id:{window_id}", "--layout", layout, image_path], timeout=2.0)
-                    if r.returncode == 0:
-                        result.update({"ok": True, "method": "kitten-@-socket", "target": f"pid={kitty_pid}", "background_conf_updated": False})
-                        if kitty_pid and window_id:
-                            update_registry_image(str(kitty_pid), str(window_id), image_path)
-                        return result
-                    result["errors"].append(f"kitten @ socket falhou: {(r.stderr or r.stdout).strip()}")
-                # Sem socket/TTY não há como aplicar só nesta janela com segurança.
-                # Não escrever background.conf global (causa propagação) nem fingir sucesso.
-                # Instância antiga viva porém sem remote control: marcar como "pulado" para
-                # não envenenar rotação --all (o timer não tem TTY).
-                result["errors"].append(
-                    "sem socket/TTY para aplicar por janela; instância kitty antiga sem listen_on "
-                    "(reabra o kitty) ou rode o comando dentro do terminal alvo"
-                )
-                result.update({
-                    "ok": False,
-                    "skipped_uncontrollable": True,
-                    "method": "no-safe-method-old-instance",
-                    "target": f"pid={kitty_pid}",
-                    "background_conf_updated": False,
-                })
-                return result
+                r = _run([kitten, "@", "--to", f"unix:{sock}", "set-background-image",
+                          "--match", f"id:{window_id}", "--layout", layout, image_path], timeout=1.5)
+                if r.returncode == 0:
+                    result.update({"ok": True, "method": "kitten-@-socket", "target": f"pid={kitty_pid}",
+                                   "socket": sock, "background_conf_updated": False})
+                    if kitty_pid and window_id:
+                        update_registry_image(str(kitty_pid), str(window_id), image_path)
+                    return result
+                sock_errs.append(f"{sock}: {(r.stderr or r.stdout).strip()}")
             except Exception as e:
-                result["errors"].append(f"SIGUSR1 falhou: {e}")
+                sock_errs.append(f"{sock}: {e}")
+        if sock_errs:
+            result["errors"].append("sockets falharam: " + "; ".join(sock_errs[:3]))
+        # Sem socket/TTY não há como aplicar só nesta janela com segurança.
+        result["errors"].append(
+            "sem socket/TTY para aplicar por janela; instância kitty antiga sem listen_on "
+            "(reabra o kitty) ou rode o comando dentro do terminal alvo"
+        )
+        result.update({
+            "ok": False,
+            "skipped_uncontrollable": True,
+            "method": "no-safe-method-old-instance",
+            "target": f"pid={kitty_pid}",
+            "background_conf_updated": False,
+        })
+        return result
     else:
         result["errors"].append("PID ausente ou morto")
 
@@ -397,21 +467,25 @@ def apply_to_selector(selector: str | None = None) -> dict:
     if mode == "all":
         windows = target.get("windows", [])
         results = []
-        for w in windows:
-            meta = make_background(cfg)
-            r = apply_to_window_record(w, meta["output"], layout=layout)
+        metas = []
+        results = []
+        if windows:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(5, len(windows))) as pool:
+                metas = list(pool.map(lambda _: make_background(cfg), windows))
+                results = list(pool.map(
+                    lambda pair: apply_to_window_record(pair[0], pair[1]["output"], layout=layout),
+                    zip(windows, metas),
+                ))
+        for w, meta, r in zip(windows, metas, results):
             r["image"] = meta["source_name"]
             r["output"] = meta["output"]
-            results.append(r)
-            # pequena pausa para reduzir race quando fallback usa background.conf + SIGUSR1
-            if r.get("method") == "sigusr1-pid":
-                time.sleep(0.25)
         applied = [r for r in results if r.get("ok")]
         skipped = [r for r in results if (not r.get("ok")) and r.get("skipped_uncontrollable")]
         failed = [r for r in results if (not r.get("ok")) and not r.get("skipped_uncontrollable")]
         # ok=true quando não houve falha real: algum aplicado, ou só janelas antigas
         # incontroláveis (não envenena timer/rotação). Sem janelas = nada a fazer.
-        ok = len(failed) == 0 and (len(applied) > 0 or len(skipped) > 0 or len(results) == 0)
+        ok = len(failed) == 0 and len(results) > 0
         return {
             "ok": ok,
             "mode": "all",

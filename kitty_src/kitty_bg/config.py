@@ -13,6 +13,7 @@ CONFIG_LEGACY = CONFIG_DIR / "config"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / APP_NAME
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / APP_NAME
 BACKGROUNDS_DIR = CACHE_DIR / "backgrounds"
+BACKGROUND_MANIFEST = BACKGROUNDS_DIR / "manifest.json"
 CURRENT_BACKGROUND_LINK = CACHE_DIR / "current_background.png"
 KITTY_CONF_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kitty"
 BACKGROUND_CONF = KITTY_CONF_DIR / "background.conf"
@@ -42,8 +43,11 @@ class Config:
     neofetch_darken: int = 30
     auto_rotate_enabled: bool = False
     auto_rotate_minutes: int = 5
-    background_layout: str = "scaled"
+    background_layout: str = "cscaled"
     webp_frame: str = "first"  # quadro usado quando WebP animado vira fundo estático
+    background_max_width: int = 1920
+    background_max_height: int = 1080
+    language: str = "en"
     terminal: dict | None = None
 
     def normalized(self) -> "Config":
@@ -63,9 +67,11 @@ class Config:
         webp_frame = str(getattr(self, "webp_frame", "first") or "first").strip().lower()
         if webp_frame not in ("first", "middle", "last"):
             webp_frame = "first"
-        background_layout = str(getattr(self, "background_layout", "scaled") or "scaled").strip().lower()
+        background_layout = str(getattr(self, "background_layout", "cscaled") or "cscaled").strip().lower()
         if background_layout not in ("scaled", "cscaled", "tiled", "clamped", "centered", "mirror-tiled"):
-            background_layout = "scaled"
+            background_layout = "cscaled"
+        background_max_width = max(0, int(getattr(self, "background_max_width", 1920) or 0))
+        background_max_height = max(0, int(getattr(self, "background_max_height", 1080) or 0))
         return Config(
             pasta=pasta, escurecer=escurecer, extensoes=self.extensoes, keybinds=keybinds,
             neofetch_enabled=bool(self.neofetch_enabled),
@@ -78,6 +84,9 @@ class Config:
             auto_rotate_minutes=auto_rotate_minutes,
             background_layout=background_layout,
             webp_frame=webp_frame,
+            background_max_width=background_max_width,
+            background_max_height=background_max_height,
+            language=str(getattr(self, "language", "en") or "en"),
             terminal=terminal,
         )
 
@@ -119,6 +128,50 @@ def _load_legacy() -> dict:
     return out
 
 
+def _rediscover_folder(missing: str) -> str | None:
+    """Procura pelo basename da pasta sumida em locais comuns.
+
+    Só retorna quando há EXATAMENTE 1 candidato (evita adivinhar errado).
+    """
+    base = os.path.basename(missing.rstrip("/"))
+    if not base:
+        return None
+    roots: list[Path] = [Path.home()]
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    roots += [Path("/mnt"), Path("/media")]
+    if user:
+        roots.append(Path("/media") / user)
+        roots.append(Path("/run/media") / user)
+    roots.append(Path("/run/media"))
+    found: set[str] = set()
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+        except Exception:
+            continue
+        try:
+            for dirpath, dirnames, _files in os.walk(root):
+                # não desce demais e evita pseudofs/lixo
+                depth = len(Path(dirpath).relative_to(root).parts)
+                if depth >= 6:
+                    dirnames[:] = []
+                    continue
+                dirnames[:] = [
+                    d for d in dirnames
+                    if not d.startswith(".") and d not in ("proc", "sys", "dev", "node_modules", "__pycache__")
+                ]
+                if base in dirnames:
+                    found.add(str(Path(dirpath) / base))
+                    if len(found) > 1:
+                        return None
+        except Exception:
+            continue
+    if len(found) == 1:
+        return next(iter(found))
+    return None
+
+
 def load_config() -> Config:
     data: dict = {}
     if CONFIG_JSON.exists():
@@ -142,11 +195,26 @@ def load_config() -> Config:
         neofetch_darken=int(data.get("neofetch_darken", data.get("escurecer", 30))),
         auto_rotate_enabled=bool(data.get("auto_rotate_enabled", False)),
         auto_rotate_minutes=int(data.get("auto_rotate_minutes", 5)),
-        background_layout=str(data.get("background_layout", "scaled")),
+        background_layout=str(data.get("background_layout", "cscaled")),
         webp_frame=str(data.get("webp_frame", "first")),
+        background_max_width=int(data.get("background_max_width", 1920)),
+        background_max_height=int(data.get("background_max_height", 1080)),
+        language=str(data.get("language", "en")),
         terminal=data.get("terminal") or {},
     )
-    return cfg.normalized()
+    cfg = cfg.normalized()
+    # drive desmontado / pasta movida: tenta redescobrir pelo basename
+    if cfg.pasta and not os.path.isdir(cfg.pasta):
+        found = _rediscover_folder(cfg.pasta)
+        if found:
+            cfg.pasta = found
+            if cfg.neofetch_source and not os.path.isdir(cfg.neofetch_source):
+                cfg.neofetch_source = found
+            try:
+                save_config(cfg)
+            except Exception:
+                pass
+    return cfg
 
 
 def default_keybinds() -> dict[str, str]:
@@ -188,28 +256,30 @@ def generate_keybinds_conf(cfg: Config | None = None, cli_path: str | None = Non
     """Gera include de keybinds para o kitty.conf."""
     ensure_dirs()
     cfg = (cfg or load_config()).normalized()
-    cli = cli_path or str(Path.home() / "kitty" / "kitty_fundo_cli.py")
-    # se o projeto estiver aqui, usa esse caminho
-    repo_cli = Path(__file__).resolve().parent.parent / "kitty_fundo_cli.py"
-    if repo_cli.exists():
-        cli = str(repo_cli)
+    if cli_path:
+        cli = cli_path
+    else:
+        # launcher estável: independe de onde o app está instalado
+        from .paths import LAUNCHER, launcher_abs, record_location
+        if not LAUNCHER.exists():
+            record_location()
+        cli = launcher_abs()
     cli_arg = _kitty_escape_arg(cli)
     lines = [
         "# Gerado por Kitty Fundo - não editar manualmente (use a GUI/CLI)",
-        "# Atalhos para trocar fundo por janela/slot",
+        "# Atalhos para trocar fundo por janela/slot (via launcher estável kfundo)",
     ]
     for key, target in (cfg.keybinds or {}).items():
         target = str(target).strip()
         if not target:
             continue
         # usa launch --type=background para não abrir janela
-        # para target all/current/slot, chama o cli
         if target == "all":
-            cmd = f"launch --type=background --allow-remote-control python3 {cli_arg} apply --all --quiet"
+            cmd = f"launch --type=background --allow-remote-control {cli_arg} apply --all --quiet"
         elif target == "current":
-            cmd = f"launch --type=background --allow-remote-control python3 {cli_arg} apply --target current --quiet"
+            cmd = f"launch --type=background --allow-remote-control {cli_arg} apply --target current --quiet"
         else:
-            cmd = f"launch --type=background --allow-remote-control python3 {cli_arg} apply --target {target} --quiet"
+            cmd = f"launch --type=background --allow-remote-control {cli_arg} apply --target {target} --quiet"
         lines.append(f"map {key} {cmd}")
     KEYBINDS_CONF.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return KEYBINDS_CONF
@@ -237,6 +307,8 @@ def config_summary(cfg: Config | None = None) -> dict:
         "config_legacy": str(CONFIG_LEGACY),
         "pasta": cfg.pasta,
         "escurecer": cfg.escurecer,
+        "background_layout": cfg.background_layout,
+        "background_max": {"width": cfg.background_max_width, "height": cfg.background_max_height},
         "auto_rotate": {
             "enabled": cfg.auto_rotate_enabled,
             "minutes": cfg.auto_rotate_minutes,

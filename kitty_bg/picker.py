@@ -143,7 +143,8 @@ def darken_with_magick(src: Path, dst: Path, escurecer: int, max_w: int = 0, max
     if max_w and max_h:
         cmd += ["-resize", f"{max_w}x{max_h}>"]
     cmd.append(str(dst))
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # timeout: sem ele, um magick travado segura o lock do apply para sempre
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     if r.returncode != 0:
         raise RuntimeError(f"magick falhou: {r.stderr.strip() or r.stdout.strip()}")
     return dst
@@ -167,8 +168,15 @@ def make_background(cfg: Config, src: Path | None = None, *, force: bool = False
     cfg = cfg.normalized()
     if src is None and not force:
         cached = _cached_backgrounds(cfg)
-        if cached:
-            item = random.choice(cached)
+        # Com <4 fundos elegiveis (mesmo escurecer/frame/tamanho), sortear do
+        # cache reaplica a MESMA imagem pra sempre (e a rotacao fica presa em
+        # 1-2 fotos) — gera uma nova em vez disso (o cache cresce ate ter
+        # variedade e o sorteio exclui a atual). O limiar 4 evita o ciclo de
+        # 2 fotos quando o cache esta pequeno.
+        current = _current_background_target()
+        pool = [c for c in cached if current is None or c["path"].resolve() != current]
+        if len(cached) >= 4 and pool:
+            item = random.choice(pool)
             set_current_background(str(item["path"]))
             return {
                 "source": str(item["meta"].get("source", "")),

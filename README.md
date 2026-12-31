@@ -134,6 +134,10 @@ kfundo neofetch --source "/folder/or/photo" --darken 30 --save-config
 kfundo fetch
 kfundo fetch --no-image
 kfundo fetch --image /path/photo.png
+
+# startup hook (register + apply via background fork + NeoKit, single process)
+kfundo startup
+neokit                  # ~/.local/bin/neokit -> kfundo neokit
 ```
 
 ## GUI (optional)
@@ -153,6 +157,7 @@ The GUI has a language selector (flag buttons) at the top: English, Portuguese, 
 - Applies only to the target: `kitten @ --to unix:/tmp/kitty_fundo-<pid>.sock set-background-image --match id:$KITTY_WINDOW_ID`.
 - **Does not use a global `background.conf`**: `ensure-remote` removes `include background.conf` from `kitty.conf` (avoids `__watch_conf__` propagating to all windows). Applying is per window via `kitten @ --match id:...`, including windows opened before the hook (discovered via `kitten @ ls` + sockets in `/tmp`).
 - Lock `~/.local/state/kitty_fundo/apply.lock` avoids queueing when shortcuts are pressed repeatedly.
+- New windows open with the photo instantly: `ensure-remote` writes `background_image` (stable symlink `~/.cache/kitty_fundo/current_background.png`) + layout into `kitty.conf`; the shell hook then registers/applies per window with `kfundo startup`.
 - Corrupted images in the folder are skipped with automatic retry (does not break apply/rotation).
 
 ## Config/state
@@ -168,6 +173,7 @@ The GUI has a language selector (flag buttons) at the top: English, Portuguese, 
 - The system `neofetch` package was replaced by a `~/.local/bin/neofetch` wrapper that calls `kitty_fundo_cli.py fetch` (photo via `kitten icat` + system info), avoiding the upstream neofetch bug (0.05s timeout on CSI 14t on Wayland/KDE without xdotool/xwininfo, which made it fall back to ASCII).
 - `neofetch` also generates/applies a treated image (darken/lighten) and updates `~/.config/neofetch/config.conf`.
 - The old `~/.config/neofetch_fundo/*` wrapper was disabled; legacy kept as `neokit_compat.py` / `neokit_legacy.py` (NeoKit).
+- Standalone `neokit` command at `~/.local/bin/neokit` (calls `kfundo neokit`). The NeoKit photo resize is cached in `~/.cache/kitty_fundo/neokit_display.png` and only reconverted when the photo/size changes — fast shell opening, conversion preserved.
 
 ## Automatic rotation (optional, systemd --user)
 
@@ -183,6 +189,7 @@ Uses `kitty-fundo-rotate.timer` + `kitty-fundo-rotate.service` (user). Old windo
 
 - Windows opened before changing `listen_on`/hook must be reopened (an old instance without a socket is not controllable via remote control).
 - The GUI systemd service is **optional** (`install-service`) and is not part of the default flow.
+- Garuda/Arch `.bashrc: syntax error near unexpected token '('` on the `apt` wrapper line: the distro aliases `apt` (to `man pacman`), which breaks a plain `apt() {...}` definition in interactive shells. The generated block now uses `function apt() {...}` — reapply the terminal settings in the GUI to regenerate it.
 
 ## Animated WebP
 
@@ -227,10 +234,12 @@ kitty_fundo_cli.py     main CLI (apply, status, diagnose, relocate, rotate, ...)
 kitty_bg/              Python core
   config.py            configuration (~/.config/kitty_fundo/config.json)
   paths.py             stable launcher (~/.local/bin/kfundo) + location.json
+  cli_parser.py        argparse definitions (extracted from kitty_fundo_cli.py)
   picker.py            photo selection/darkening/resizing
   kitty_ctl.py         window detection and kitty commands (remote control)
   manager.py           applies background per window/slot/all
   neokit.py            "fetch" with photo + system info
+  fetch.py             compat shim -> neokit.py
   rotation.py          automatic rotation (systemd --user)
   terminal_tweaks.py   shell hook, prompt and managed blocks
   diagnostics.py       log and diagnostics
@@ -239,7 +248,7 @@ kitty_fundo_app.py     optional GUI (PyQt6)
 bin/                   global shortcut scripts
 install.py / install.sh / bootstrap.sh   local and remote installation
 debug_*.py             debug scripts (reference)
-kitty_src/             copy of the app tree (reference)
+kitty_src/             synced copy of the app tree (reference; mirror of the root tree)
 ```
 
 ## Free to use

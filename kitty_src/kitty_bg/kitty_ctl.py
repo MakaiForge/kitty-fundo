@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import BACKGROUND_CONF, KITTY_CONF, Config, ensure_dirs
+from .config import BACKGROUND_CONF, CURRENT_BACKGROUND_LINK, KITTY_CONF, Config, ensure_dirs, load_config
 
 
 def kitty_env() -> dict:
@@ -34,17 +34,26 @@ def _kitten_bin() -> str | None:
     return shutil.which("kitten") or shutil.which("kitty")
 
 
-def list_kitty_windows() -> dict:
+_LS_CACHE: dict = {"ts": 0.0, "key": None, "value": None}
+_LS_TTL = 1.8  # segundos
+
+
+def list_kitty_windows(timeout: float = 1.0, use_cache: bool = True) -> dict:
     """Lista janelas via remote control. Retorna dict com ok/windows/erro."""
     kitten = _kitten_bin()
     if not kitten:
         return {"ok": False, "error": "kitten/kitty não encontrado no PATH", "windows": []}
     env = kitty_env()
     cmds: list[list[str]] = []
+
+    def _add(cmd: list[str]) -> None:
+        if cmd not in cmds:
+            cmds.append(cmd)
+
     # preferir KITTY_LISTEN_ON quando existe (fd: não é utilizável fora do processo original)
     listen_on = (env.get("KITTY_LISTEN_ON") or "").strip()
     if listen_on and not listen_on.startswith("fd:"):
-        cmds.append([kitten, "@", "--to", listen_on, "ls"])
+        _add([kitten, "@", "--to", listen_on, "ls"])
     # tentar direto (funciona dentro do kitty com allow_remote_control=yes e TTY)
     has_tty = False
     try:
@@ -52,32 +61,73 @@ def list_kitty_windows() -> dict:
     except Exception:
         pass
     if has_tty or not listen_on:
-        cmds.append([kitten, "@", "ls"])
+        _add([kitten, "@", "ls"])
+    # fallback sem TTY: o keybind roda via launch --type=background e só recebe
+    # KITTY_LISTEN_ON=fd:N, que não é utilizável fora do processo original.
+    for sock in sorted(Path("/tmp").glob("kitty_fundo-*.sock")):
+        _add([kitten, "@", "--to", f"unix:{sock}", "ls"])
+
+    cache_key = tuple(tuple(c) for c in cmds)
+    now = time.time()
+    if use_cache and _LS_CACHE["value"] is not None and _LS_CACHE["key"] == cache_key and (now - _LS_CACHE["ts"]) < _LS_TTL:
+        return _LS_CACHE["value"]
+
+    windows: list[dict] = []
+    seen: set[tuple[str, str]] = set()
     last_err = None
-    for cmd in cmds:
+    any_ok = False
+
+    def _probe(cmd: list[str]):
         try:
-            r = _run(cmd)
-            if r.returncode == 0:
-                data = json.loads(r.stdout)
-                windows = []
-                for osw in data:
-                    for tab in osw.get("tabs", []):
-                        for w in tab.get("windows", []):
-                            windows.append({
-                                "os_window_id": osw.get("id"),
-                                "tab_id": tab.get("id"),
-                                "window_id": w.get("id"),
-                                "title": w.get("title"),
-                                "cwd": w.get("cwd"),
-                                "pid": w.get("pid"),
-                                "foreground_processes": [
-                                    p.get("cmdline") for p in (w.get("foreground_processes") or [])
-                                ],
-                            })
-                return {"ok": True, "windows": windows, "raw_count": len(data)}
+            return _run(cmd, timeout=timeout), None
+        except Exception as exc:
+            return None, str(exc)
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(cmds)))) as pool:
+        probes = list(pool.map(_probe, cmds))
+    for r, exc in probes:
+        try:
+            if exc is not None:
+                last_err = exc
+                continue
+            if r.returncode != 0:
+                last_err = (r.stderr or r.stdout).strip() or f"rc={r.returncode}"
+                continue
+            data = json.loads(r.stdout)
+            if not isinstance(data, list):
+                continue
+            any_ok = True
+            for osw in data:
+                for tab in osw.get("tabs", []):
+                    for w in tab.get("windows", []):
+                        wenv = w.get("env") or {}
+                        key = (str(w.get("id")), str(wenv.get("KITTY_PID") or ""))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        windows.append({
+                            "os_window_id": osw.get("id"),
+                            "tab_id": tab.get("id"),
+                            "window_id": w.get("id"),
+                            "title": w.get("title"),
+                            "cwd": w.get("cwd"),
+                            "pid": w.get("pid"),
+                            "kitty_pid": wenv.get("KITTY_PID"),
+                            "listen_on": wenv.get("KITTY_LISTEN_ON"),
+                            "foreground_processes": [
+                                p.get("cmdline") for p in (w.get("foreground_processes") or [])
+                            ],
+                        })
         except Exception as e:
             last_err = str(e)
-    return {"ok": False, "error": last_err or "não foi possível listar janelas (remote control desabilitado?)", "windows": []}
+    if any_ok:
+        result = {"ok": True, "windows": windows, "raw_count": len(windows)}
+        _LS_CACHE.update({"ts": now, "key": cache_key, "value": result})
+        return result
+    result = {"ok": False, "error": last_err or "não foi possível listar janelas (remote control desabilitado?)", "windows": []}
+    _LS_CACHE.update({"ts": now, "key": cache_key, "value": result})
+    return result
 
 
 def ensure_kitty_remote_control() -> dict:
@@ -85,9 +135,21 @@ def ensure_kitty_remote_control() -> dict:
     ensure_dirs()
     KITTY_CONF.parent.mkdir(parents=True, exist_ok=True)
     if not KITTY_CONF.exists():
+        try:
+            _layout = str(load_config().background_layout or "scaled")
+        except Exception:
+            _layout = "scaled"
+        if not CURRENT_BACKGROUND_LINK.exists():
+            try:
+                from .picker import make_background
+                make_background(load_config())
+            except Exception:
+                pass
         KITTY_CONF.write_text(
             "allow_remote_control yes\n"
             "listen_on unix:/tmp/kitty_fundo-{kitty_pid}.sock\n"
+            f"background_image {CURRENT_BACKGROUND_LINK}\n"
+            f"background_image_layout {_layout}\n"
             "include kitty_fundo_keybinds.conf\n",
             encoding="utf-8",
         )
@@ -107,8 +169,34 @@ def ensure_kitty_remote_control() -> dict:
         new_lines.insert(idx, "listen_on unix:/tmp/kitty_fundo-{kitty_pid}.sock")
         changed = True
     # background.conf não é mais incluído (evita propagação via __watch_conf__)
+    lines = [l for l in new_lines if l.strip() != "include background.conf"]
+    if len(lines) != len(new_lines):
+        changed = True
+    # Janela nova nasce com foto: background_image aponta p/ o symlink estavel
+    # (current_background.png). Trocar o alvo do symlink NAO muda o conteudo
+    # do conf, entao o watch_conf nao recarrega as janelas existentes — elas
+    # seguem com o apply por janela; so as novas leem a imagem atual.
+    try:
+        layout = str(load_config().background_layout or "scaled")
+    except Exception:
+        layout = "scaled"
+    if not CURRENT_BACKGROUND_LINK.exists():
+        try:
+            from .picker import make_background
+            make_background(load_config())
+        except Exception:
+            pass
+    desired_bg = [f"background_image {CURRENT_BACKGROUND_LINK}", f"background_image_layout {layout}"]
+    stripped = [l for l in lines if not l.strip().startswith("background_image")]
+    if stripped != lines:
+        changed = True
+        lines = stripped
+    if not any(l.strip() == desired_bg[0] for l in lines):
+        ins = next((i for i, l in enumerate(lines) if "include" in l), len(lines))
+        lines[ins:ins] = desired_bg
+        changed = True
     if changed:
-        KITTY_CONF.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+        KITTY_CONF.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return {"changed": changed, "allow_remote_control": True, "listen_on": True, "include_background_conf": False}
 
 

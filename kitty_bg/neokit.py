@@ -348,33 +348,68 @@ def _get_theme_icons_font() -> tuple[str, str, str]:
     return theme, icons, font
 
 
-def _collect_info_raw() -> list[tuple[str, str]]:
-    de, wm = get_de_wm()
-    theme, icons, font = _get_theme_icons_font()
-    gpu = get_gpu()
-    info = [
-        ("OS", get_os()),
-        ("Host", get_host()),
-        ("Kernel", get_kernel()),
-        ("Uptime", get_uptime()),
-        ("Packages", get_packages()),
-        ("Shell", get_shell()),
-        ("Resolution", get_resolution()),
-        ("DE", de),
-        ("WM", wm),
-        ("Theme", theme),
-        ("Icons", icons),
-        ("Terminal", get_terminal()),
-        ("Terminal Font", font),
-        ("CPU", get_cpu()),
-    ]
-    gpu_lines = [g for g in gpu.splitlines() if g.strip()]
+def _gpu_info() -> list[tuple[str, str]]:
+    gpu_lines = [g for g in get_gpu().splitlines() if g.strip()]
     if gpu_lines:
-        for i, g in enumerate(gpu_lines):
-            info.append(("GPU", g))
+        return [("GPU", g) for g in gpu_lines]
+    return [("GPU", "?")]
+
+
+def _collect_groups():
+    """Grupos (keys, getter) por responsabilidade — so os grupos pedidos rodam."""
+    def _de_wm():
+        de, wm = get_de_wm()
+        return [("DE", de), ("WM", wm)]
+
+    def _theme_icons_font():
+        theme, icons, font = _get_theme_icons_font()
+        return [("Theme", theme), ("Icons", icons), ("Terminal Font", font)]
+
+    return [
+        (("OS",), lambda: [("OS", get_os())]),
+        (("Host",), lambda: [("Host", get_host())]),
+        (("Kernel",), lambda: [("Kernel", get_kernel())]),
+        (("Uptime",), lambda: [("Uptime", get_uptime())]),
+        (("Packages",), lambda: [("Packages", get_packages())]),
+        (("Shell",), lambda: [("Shell", get_shell())]),
+        (("Resolution",), lambda: [("Resolution", get_resolution())]),
+        (("DE", "WM"), _de_wm),
+        (("Theme", "Icons", "Terminal Font"), _theme_icons_font),
+        (("Terminal",), lambda: [("Terminal", get_terminal())]),
+        (("CPU",), lambda: [("CPU", get_cpu())]),
+        (("GPU",), _gpu_info),
+        (("Memory",), lambda: [("Memory", get_memory())]),
+    ]
+
+
+_INFO_ORDER = ["OS", "Host", "Kernel", "Uptime", "Packages", "Shell", "Resolution",
+               "DE", "WM", "Theme", "Icons", "Terminal", "Terminal Font", "CPU", "GPU", "Memory"]
+
+
+def _collect_info_raw(only: set[str] | None = None) -> list[tuple[str, str]]:
+    """Coleta so os grupos pedidos (None=tudo), em paralelo (subprocessos curtos)."""
+    groups = [(keys, fn) for keys, fn in _collect_groups() if only is None or set(keys) & only]
+    got: dict[str, list[tuple[str, str]]] = {}
+    if len(groups) <= 1:
+        for keys, fn in groups:
+            try:
+                for k, v in fn():
+                    got.setdefault(k, []).append((k, v))
+            except Exception:
+                pass
     else:
-        info.append(("GPU", "?"))
-    info.append(("Memory", get_memory()))
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=min(8, len(groups))) as ex:
+            futs = [ex.submit(fn) for _keys, fn in groups]
+            for fut in futs:
+                try:
+                    for k, v in fut.result():
+                        got.setdefault(k, []).append((k, v))
+                except Exception:
+                    pass
+    info: list[tuple[str, str]] = []
+    for k in _INFO_ORDER:
+        info.extend(got.get(k, []))
     return info
 
 
@@ -398,7 +433,10 @@ def _cache_load() -> dict:
 def _cache_save(data: dict) -> None:
     try:
         _INFO_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        _INFO_CACHE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # escrita atomica (tmp+replace): dois shells nao corrompem o cache um do outro
+        _tmp = _INFO_CACHE.with_name(f".{_INFO_CACHE.name}.{os.getpid()}.tmp")
+        _tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _tmp.replace(_INFO_CACHE)
     except Exception:
         pass
 
@@ -412,15 +450,15 @@ def collect_info() -> list[tuple[str, str]]:
         if isinstance(v, dict) and isinstance(v.get("ts"), (int, float)):
             fresh[k] = v
 
-    # executa a coleta crua em paralelo com nada mais (ela já usa subprocessos curtos),
-    # mas só quando o cache está vazio/expirado reprocessamos.
-    expired = any(
-        k not in fresh or (now - float(fresh[k]["ts"])) > (TTL_SLOW if k in _SLOW_KEYS else TTL_FAST)
-        for k in (_SLOW_KEYS | _FAST_KEYS)
-    )
-    if expired:
+    # so recoleta as chaves vencidas/ausentes (antes: qualquer vencimento
+    # reexecutava TUDO, inclusive pacman/lspci, e descartava o resultado)
+    stale = {
+        k for k in (_SLOW_KEYS | _FAST_KEYS)
+        if k not in fresh or (now - float(fresh[k]["ts"])) > (TTL_SLOW if k in _SLOW_KEYS else TTL_FAST)
+    }
+    if stale:
         try:
-            raw = _collect_info_raw()
+            raw = _collect_info_raw(only=stale)
         except Exception:
             raw = []
         for k, v in raw:
@@ -551,6 +589,29 @@ def _resize_for_display(img_path: Path, cfg) -> Path:
         target_w = max(220, min(480, int(cols * 9 * 0.35)))
     target_w = max(120, min(900, target_w))
 
+    # Cache do resize: converter a MESMA foto a cada shell custava 80-150ms.
+    # A conversao continua igual — so e refeita quando a foto/tamanho muda.
+    _cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "kitty_fundo"
+    out = _cache_dir / "neokit_display.png"
+    _meta = _cache_dir / "neokit_display.json"
+    _key: dict | None = None
+    try:
+        _st = img_path.resolve().stat()
+        _key = {"src": str(img_path.resolve()), "mtime_ns": _st.st_mtime_ns,
+                "size": _st.st_size, "target_w": target_w}
+        if out.exists() and json.loads(_meta.read_text(encoding="utf-8")) == _key:
+            return out
+    except Exception:
+        _key = None
+
+    def _save_meta() -> None:
+        if _key is not None:
+            try:
+                _cache_dir.mkdir(parents=True, exist_ok=True)
+                _meta.write_text(json.dumps(_key), encoding="utf-8")
+            except Exception:
+                pass
+
     try:
         from PIL import Image  # type: ignore
         im = Image.open(img_path)
@@ -565,18 +626,20 @@ def _resize_for_display(img_path: Path, cfg) -> Path:
             return img_path
         new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
         im = im.convert("RGB").resize(new_size, Image.LANCZOS)
-        out = Path("/tmp/neokit_display.png")
+        _cache_dir.mkdir(parents=True, exist_ok=True)
         im.save(out, format="PNG", optimize=False)
+        _save_meta()
         return out
     except Exception:
         # fallback: magick
         magick = shutil.which("magick") or shutil.which("convert")
         if magick:
-            out = Path("/tmp/neokit_display.png")
+            _cache_dir.mkdir(parents=True, exist_ok=True)
             try:
                 cmd = [magick, str(img_path), "-resize", f"{target_w}x420>", str(out)]
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
                 if r.returncode == 0 and out.exists():
+                    _save_meta()
                     return out
             except Exception:
                 pass

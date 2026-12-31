@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import argparse
+from types import SimpleNamespace
 import fcntl
 import json
 import os
@@ -114,6 +114,10 @@ def cmd_apply(args: argparse.Namespace) -> int:
             print(f"Dica: configure com: {sys.argv[0]} config --pasta '/caminho/fotos' --escurecer 30")
             return 2
 
+        if getattr(args, "rotation", False) and not cfg.auto_rotate_enabled:
+            log_event("apply_skipped_rotation_disabled", selector=selector)
+            print("[kitty_fundo] rotacao desligada na config - apply do timer ignorado")
+            return 0
         env = kitty_env()
         print(f"[kitty_fundo] apply: selector={selector}")
         print(f"[kitty_fundo] dentro_do_kitty={inside_kitty()} env={env}")
@@ -141,7 +145,7 @@ def cmd_status(_args: argparse.Namespace) -> int:
         "kitty_env": kitty_env(),
         "images_found": len(list_images(cfg.pasta, cfg.extensoes)) if cfg.pasta else 0,
         "kitty_pids": list_kitty_pids(),
-        "windows_registered": list_registered_windows(cleanup=True),
+        "windows_registered": list_registered_windows(cleanup=True, validate_live=False),
     }, ensure_ascii=False, indent=2))
     return 0
 
@@ -214,6 +218,49 @@ def cmd_register(_args: argparse.Namespace) -> int:
     log_event("register", ok=r.get("ok"), window_id=r.get("window_id"), kitty_pid=r.get("kitty_pid"), cwd=r.get("cwd"))
     print(json.dumps(r, ensure_ascii=False, indent=2, default=str))
     return 0 if r.get("ok") else 1
+
+
+def cmd_startup(_args: argparse.Namespace) -> int:
+    """Hook de abertura em 1 processo (antes: register + apply + neokit = 3 startups).
+
+    Registra a janela, dispara o apply num fork (sem novo startup do Python)
+    e renderiza o NeoKit em foreground. Em pipe/sem tty, pula o NeoKit.
+    """
+    try:
+        r = register_current_window()
+        log_event("register", ok=r.get("ok"), window_id=r.get("window_id"), kitty_pid=r.get("kitty_pid"), cwd=r.get("cwd"))
+    except Exception:
+        pass
+    forked = False
+    try:
+        pid = os.fork()
+        if pid == 0:  # filho: apply silencioso, sem herdar buffers do pai
+            try:
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, 1)
+                os.dup2(devnull, 2)
+                cmd_apply(SimpleNamespace(target=None, all=False, rotation=False, no_notify=True))
+            except Exception:
+                pass
+            finally:
+                os._exit(0)
+        forked = True
+    except Exception:
+        forked = False
+    if not forked:
+        try:
+            subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "apply", "--quiet", "--no-notify"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception:
+            pass
+    try:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            from kitty_bg.neokit import render_neokit
+            return int(render_neokit())
+    except Exception:
+        pass
+    return 0
 
 
 def cmd_neofetch(args: argparse.Namespace) -> int:
@@ -307,7 +354,7 @@ WantedBy=default.target
         ['systemctl', '--user', 'enable', '--now', 'kitty-fundo.service'],
     ]
     for cmd in cmds:
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         print(f"$ {' '.join(cmd)}")
         print(f"  rc={r.returncode}")
         if r.stdout.strip(): print('  stdout:', r.stdout.strip()[:300])
@@ -581,7 +628,7 @@ def cmd_install_shortcuts(_args: argparse.Namespace) -> int:
         print("[kitty_fundo] auto-atalhos instalados para o ambiente detectado (também há snippet universal).")
 
     print("[kitty_fundo] garantindo hook do shell...")
-    cmd_install_hook(argparse.Namespace(rc=None))
+    cmd_install_hook(SimpleNamespace(rc=None))
     print("[kitty_fundo] garantindo keybinds do kitty...")
     cfg = load_config()
     p = generate_keybinds_conf(cfg)
@@ -600,7 +647,7 @@ def _primary_de_name(desktop_all: str, names: tuple[str, ...]) -> str:
 
 def _proc_running(name: str) -> bool:
     try:
-        r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
+        r = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True, timeout=15)
         return r.returncode == 0
     except Exception:
         return False
@@ -707,7 +754,7 @@ def _install_i3_shortcuts(desktop_names: dict, bin_dir: Path) -> None:
         lines.append(f"bindsym {ks} exec {shlex.quote(exec_path)}")
     cfg.write_text(_replace_managed_block(text, begin, end, "\n".join(lines)), encoding="utf-8")
     print(f"[kitty_fundo] i3: atalhos gravados em {cfg}")
-    r = subprocess.run(["i3-msg", "reload"], capture_output=True, text=True)
+    r = subprocess.run(["i3-msg", "reload"], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] i3 reload rc={r.returncode} {(r.stderr or r.stdout).strip()[:120]}")
 
 
@@ -727,7 +774,7 @@ def _install_sway_shortcuts(desktop_names: dict, bin_dir: Path) -> None:
         lines.append(f"bindsym {ks} exec {shlex.quote(exec_path)}")
     cfg.write_text(_replace_managed_block(text, begin, end, "\n".join(lines)), encoding="utf-8")
     print(f"[kitty_fundo] sway: atalhos gravados em {cfg}")
-    r = subprocess.run(["swaymsg", "reload"], capture_output=True, text=True)
+    r = subprocess.run(["swaymsg", "reload"], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] sway reload rc={r.returncode} {(r.stderr or r.stdout).strip()[:120]}")
 
 
@@ -746,7 +793,7 @@ def _install_hyprland_shortcuts(desktop_names: dict, bin_dir: Path) -> None:
         lines.append(f"bind = {mods}, {k}, exec, {exec_path}")
     cfg.write_text(_replace_managed_block(text, begin, end, "\n".join(lines)), encoding="utf-8")
     print(f"[kitty_fundo] hyprland: atalhos gravados em {cfg}")
-    r = subprocess.run(["hyprctl", "reload"], capture_output=True, text=True)
+    r = subprocess.run(["hyprctl", "reload"], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] hyprland reload rc={r.returncode} {(r.stderr or r.stdout).strip()[:120]}")
 
 
@@ -764,7 +811,7 @@ def _install_sxhkd_shortcuts(desktop_names: dict, bin_dir: Path) -> None:
         blocks.append("")
     cfg.write_text(_replace_managed_block(text, begin, end, "\n".join(blocks)), encoding="utf-8")
     print(f"[kitty_fundo] sxhkd: atalhos gravados em {cfg}")
-    r = subprocess.run(["pkill", "-USR1", "-x", "sxhkd"], capture_output=True, text=True)
+    r = subprocess.run(["pkill", "-USR1", "-x", "sxhkd"], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] sxhkd reload rc={r.returncode} {(r.stderr or r.stdout).strip()[:120]}")
 
 
@@ -790,9 +837,9 @@ def _install_cinnamon_shortcuts(desktop_names: dict) -> None:
         exec_cmd = shlex.quote(exec_path)
         for prop, val in [("name", display), ("command", exec_cmd), ("binding", gkey)]:
             cmd = ["gsettings", "set", f"{schema}:{path}", prop, val]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
             print(f"$ gsettings set cinnamon {prop}={val!r} rc={r.returncode} {(r.stderr or '').strip()[:120]}")
-    r = subprocess.run(["gsettings", "get", "org.cinnamon.desktop.keybindings", "custom-list"], capture_output=True, text=True)
+    r = subprocess.run(["gsettings", "get", "org.cinnamon.desktop.keybindings", "custom-list"], capture_output=True, text=True, timeout=15)
     existing = []
     try:
         import ast
@@ -804,7 +851,7 @@ def _install_cinnamon_shortcuts(desktop_names: dict) -> None:
     for p in paths:
         if p not in existing:
             existing.append(p)
-    r = subprocess.run(["gsettings", "set", "org.cinnamon.desktop.keybindings", "custom-list", str(existing)], capture_output=True, text=True)
+    r = subprocess.run(["gsettings", "set", "org.cinnamon.desktop.keybindings", "custom-list", str(existing)], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] cinnamon: custom-list rc={r.returncode} {(r.stderr or '').strip()[:160]}")
 
 
@@ -821,7 +868,7 @@ def _install_mate_shortcuts(desktop_names: dict) -> None:
         exec_cmd = shlex.quote(exec_path)
         for prop, val in [("name", display), ("action", exec_cmd), ("binding", gkey)]:
             cmd = ["gsettings", "set", f"{schema}:{path}", prop, val]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
             print(f"$ gsettings set mate {prop}={val!r} rc={r.returncode} {(r.stderr or '').strip()[:120]}")
     print("[kitty_fundo] MATE: atalhos registrados (schema org.mate.control-center.keybinding).")
 
@@ -860,11 +907,11 @@ def _install_lxqt_shortcuts(desktop_names: dict) -> None:
 def _install_kde_shortcuts(desktop_names: dict) -> None:
     for name, (desktop_name, display, key, _exec) in desktop_names.items():
         cmd = ['kwriteconfig6', '--file', 'kglobalshortcutsrc', '--group', 'services', '--group', desktop_name, '--key', '_launch', f'{key},none,{display}']
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         print(f"$ {' '.join(cmd)}")
         print(f"  rc={r.returncode} {(r.stderr or '').strip()}")
     # reload via dbus (best effort)
-    r = subprocess.run(['qdbus6', 'org.kde.kglobalaccel', '/kglobalaccel', 'org.kde.KGlobalAccel.blockGlobalShortcuts', 'false'], capture_output=True, text=True)
+    r = subprocess.run(['qdbus6', 'org.kde.kglobalaccel', '/kglobalaccel', 'org.kde.KGlobalAccel.blockGlobalShortcuts', 'false'], capture_output=True, text=True, timeout=15)
     print(f"[kitty_fundo] kglobalaccel poke rc={r.returncode} {(r.stderr or r.stdout).strip()[:120]}")
     print("[kitty_fundo] KDE: atalhos gravados. Se não ativarem de imediato: faça logoff/login da sessão KDE.")
 
@@ -883,11 +930,11 @@ def _xfce_key(key: str) -> str:
 def _install_xfce_shortcuts(desktop_names: dict) -> None:
     # limpa propriedades antigas em minúsculas geradas por versão anterior
     try:
-        r = subprocess.run(['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-lv'], capture_output=True, text=True)
+        r = subprocess.run(['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-lv'], capture_output=True, text=True, timeout=15)
         for line in (r.stdout or '').splitlines():
             prop = line.split(None, 1)[0] if line.strip() else ''
             if prop.startswith('/commands/custom/<primary><alt>') and 'kitty-fundo' in line:
-                subprocess.run(['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-p', prop, '-r'], capture_output=True, text=True)
+                subprocess.run(['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-p', prop, '-r'], capture_output=True, text=True, timeout=15)
                 print(f"[kitty_fundo] xfce: removido atalho antigo {prop}")
     except Exception:
         pass
@@ -896,11 +943,11 @@ def _install_xfce_shortcuts(desktop_names: dict) -> None:
         prop = f"/commands/custom/{xf}"
         exec_cmd = shlex.quote(exec_path)
         cmd = ['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-p', prop, '-n', '-t', 'string', '-s', exec_cmd]
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         if r.returncode != 0:
             # tenta criar/atualizar
             cmd2 = ['xfconf-query', '-c', 'xfce4-keyboard-shortcuts', '-p', prop, '-s', exec_cmd]
-            r = subprocess.run(cmd2, capture_output=True, text=True)
+            r = subprocess.run(cmd2, capture_output=True, text=True, timeout=15)
             print(f"$ {' '.join(cmd2)} rc={r.returncode} {(r.stderr or r.stdout).strip()[:160]}")
         else:
             print(f"$ {' '.join(cmd)} rc={r.returncode}")
@@ -918,9 +965,9 @@ def _install_gnome_shortcuts(desktop_names: dict) -> None:
         exec_cmd = shlex.quote(exec_path)
         for prop, val in [('name', display), ('command', exec_cmd), ('binding', gkey)]:
             cmd = ['gsettings', 'set', f'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:{path}', prop, val]
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
             print(f"$ gsettings set ... {prop}={val!r} rc={r.returncode} {(r.stderr or '').strip()[:120]}")
-    r = subprocess.run(['gsettings', 'get', 'org.gnome.settings-daemon.plugins.media-keys', 'custom-keybindings'], capture_output=True, text=True)
+    r = subprocess.run(['gsettings', 'get', 'org.gnome.settings-daemon.plugins.media-keys', 'custom-keybindings'], capture_output=True, text=True, timeout=15)
     existing = []
     try:
         import ast
@@ -933,7 +980,7 @@ def _install_gnome_shortcuts(desktop_names: dict) -> None:
         if p not in existing:
             existing.append(p)
     cmd = ['gsettings', 'set', 'org.gnome.settings-daemon.plugins.media-keys', 'custom-keybindings', str(existing)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
     print(f"$ gsettings set custom-keybindings rc={r.returncode} {(r.stderr or '').strip()[:160]}")
     print('[kitty_fundo] GNOME: atalhos registrados.')
 
@@ -969,104 +1016,87 @@ def cmd_rotate(args: argparse.Namespace) -> int:
     print(json.dumps(st, ensure_ascii=False, indent=2, default=str))
     return 0
 
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="kitty_fundo", description="Fundo aleatório por janela do Kitty (Python)")
-    sub = p.add_subparsers(dest="cmd", required=True)
+def build_parser():
+    from kitty_bg.cli_parser import build_parser as _build_parser
+    return _build_parser(_CMDS)
 
-    a = sub.add_parser("apply", help="Aplica fundo aleatório (padrão: janela atual)")
-    a.add_argument("--target", help="current (padrão), all, slot número (1..N), win:<id>")
-    a.add_argument("--all", action="store_true", help="aplica em todas as janelas registradas")
-    a.add_argument("--json", action="store_true")
-    a.add_argument("--quiet", action="store_true")
-    a.add_argument("--no-notify", action="store_true", help="Não mostrar notificação desktop")
-    a.set_defaults(func=cmd_apply)
 
-    s = sub.add_parser("status", help="Mostra configuração e ambiente")
-    s.set_defaults(func=cmd_status)
+_CMDS = {
+    "cmd_apply": cmd_apply, "cmd_config": cmd_config, "cmd_diagnose": cmd_diagnose, "cmd_ensure_remote": cmd_ensure_remote, "cmd_fetch": cmd_fetch, "cmd_install_hook": cmd_install_hook, "cmd_install_service": cmd_install_service, "cmd_install_shortcuts": cmd_install_shortcuts, "cmd_list_windows": cmd_list_windows, "cmd_logs": cmd_logs, "cmd_neofetch": cmd_neofetch, "cmd_neokit": cmd_neokit, "cmd_open_test": cmd_open_test, "cmd_register": cmd_register, "cmd_relocate": cmd_relocate, "cmd_rotate": cmd_rotate, "cmd_self_test": cmd_self_test, "cmd_startup": cmd_startup, "cmd_status": cmd_status, "cmd_stop_app": cmd_stop_app, "cmd_warm": cmd_warm
+}
 
-    d = sub.add_parser("diagnose", help="Diagnóstico completo")
-    d.set_defaults(func=cmd_diagnose)
 
-    lw = sub.add_parser("list-windows", help="Lista janelas (registry + remote control)")
-    lw.set_defaults(func=cmd_list_windows)
+def _fast_dispatch(argv: list[str]):
+    """Despacho rapido p/ comandos quentes do hook (startup/register/neokit/apply).
 
-    c = sub.add_parser("config", help="Salva configuração")
-    c.add_argument("--pasta")
-    c.add_argument("--escurecer", type=int)
-    c.set_defaults(func=cmd_config)
-
-    er = sub.add_parser("ensure-remote", help="Garante allow_remote_control no kitty.conf")
-    er.set_defaults(func=cmd_ensure_remote)
-
-    wm = sub.add_parser("warm", help="Prepara fundos convertidos para uso imediato")
-    wm.add_argument("--count", type=int, default=12)
-    wm.set_defaults(func=cmd_warm)
-
-    reg = sub.add_parser("register", help="Registra janela atual no estado local")
-    reg.add_argument("--quiet", action="store_true")
-    reg.set_defaults(func=cmd_register)
-
-    rl = sub.add_parser("relocate", help="Grava location.json + launcher kfundo e regenera keybinds/hook/rotation")
-    rl.add_argument("path", nargs="?", help="Nova raiz do app (padrão: pasta deste script)")
-    rl.set_defaults(func=cmd_relocate)
-
-    ih = sub.add_parser("install-hook", help="Instala hook no shell rc")
-    ih.add_argument("--rc")
-    ih.set_defaults(func=cmd_install_hook)
-
-    ot = sub.add_parser("open-test", help="Abre uma janela kitty de teste")
-    ot.add_argument("--directory")
-    ot.add_argument("--hold", action="store_true")
-    ot.set_defaults(func=cmd_open_test)
-
-    st = sub.add_parser("self-test", help="Teste automático com prints")
-    st.set_defaults(func=cmd_self_test)
-
-    lg = sub.add_parser("logs", help="Mostra últimas linhas do log")
-    lg.add_argument("--lines", type=int, default=80)
-    lg.set_defaults(func=cmd_logs)
-
-    sa = sub.add_parser("stop-app", help="Mata só a GUI/tray (não toca nos terminais kitty)")
-    sa.set_defaults(func=cmd_stop_app)
-
-    isv = sub.add_parser("install-service", help="Instala serviço systemd --user para manter GUI/tray (opcional)")
-    isv.set_defaults(func=cmd_install_service)
-
-    ik = sub.add_parser("install-shortcuts", help="Instala scripts .sh + atalhos globais (KDE/GNOME/XFCE/Cinnamon/MATE/LXQt/i3/sway/Hyprland/sxhkd) + hook + keybinds kitty")
-    ik.set_defaults(func=cmd_install_shortcuts)
-
-    rt = sub.add_parser("rotate", help="Rotação automática global de fundo (systemd --user timer)")
-    rt.add_argument("action", nargs="?", default="status", choices=["status", "enable", "disable", "start", "stop", "apply"])
-    rt.add_argument("--minutes", type=int, help="Intervalo em minutos (1,5,10,20,30...)")
-    rt.set_defaults(func=cmd_rotate)
-
-    nf = sub.add_parser("neofetch", help="Gera/aplica imagem do neofetch (foto + escurecer/clarear)")
-    nf.add_argument("--source", help="Imagem fonte (vazio=aleatória da pasta)")
-    nf.add_argument("--output", help="Arquivo de saída (default /tmp/neofetch_bg.png)")
-    nf.add_argument("--size", help="Tamanho neofetch (ex: 250px)")
-    nf.add_argument("--backend", help="Backend neofetch (kitty/iterm2/chafa...)")
-    nf.add_argument("--darken", type=int, help="-100..100 (negativo clareia, positivo escurece)")
-    nf.add_argument("--save-config", action="store_true")
-    nf.set_defaults(func=cmd_neofetch)
-
-    ft = sub.add_parser("neokit", help="NeoKit: foto + infos do sistema (substitui neofetch, integrado ao kitty)")
-    ft.add_argument("--image", help="Imagem a exibir (default: neofetch_output/current_background)")
-    ft.add_argument("--no-image", action="store_true")
-    ft.add_argument("--logo", action="store_true", help="forçar logo ASCII")
-    ft.add_argument("--verbose", action="store_true")
-    ft.set_defaults(func=cmd_neokit)
-
-    ft2 = sub.add_parser("fetch", help="Alias de neokit")
-    ft2.add_argument("--image")
-    ft2.add_argument("--no-image", action="store_true")
-    ft2.add_argument("--logo", action="store_true")
-    ft2.add_argument("--verbose", action="store_true")
-    ft2.set_defaults(func=cmd_fetch)
-
-    return p
+    Reconhece so o subconjunto de flags usado pelo hook/timer; qualquer token
+    desconhecido cai no argparse completo (build_parser). Retorna
+    (func, namespace, quiet) ou None.
+    """
+    if not argv:
+        return None
+    cmd, rest = argv[0], list(argv[1:])
+    if cmd == "startup":
+        return (cmd_startup, SimpleNamespace(), False) if not rest else None
+    if cmd == "register":
+        if all(t == "--quiet" for t in rest):
+            return cmd_register, SimpleNamespace(quiet="--quiet" in rest), "--quiet" in rest
+        return None
+    if cmd in ("neokit", "fetch"):
+        ns = SimpleNamespace(image=None, no_image=False, logo=False, verbose=False)
+        i = 0
+        while i < len(rest):
+            t = rest[i]
+            if t == "--no-image":
+                ns.no_image = True
+            elif t == "--logo":
+                ns.logo = True
+            elif t == "--verbose":
+                ns.verbose = True
+            elif t == "--image" and i + 1 < len(rest):
+                i += 1
+                ns.image = rest[i]
+            elif t.startswith("--image="):
+                ns.image = t.split("=", 1)[1]
+            else:
+                return None
+            i += 1
+        return _CMDS["cmd_neokit" if cmd == "neokit" else "cmd_fetch"], ns, False
+    if cmd == "apply":
+        ns = SimpleNamespace(target=None, all=False, rotation=False, no_notify=False, quiet=False)
+        i = 0
+        while i < len(rest):
+            t = rest[i]
+            if t == "--all":
+                ns.all = True
+            elif t == "--quiet":
+                ns.quiet = True
+            elif t == "--no-notify":
+                ns.no_notify = True
+            elif t == "--rotation":
+                ns.rotation = True
+            elif t == "--target" and i + 1 < len(rest):
+                i += 1
+                ns.target = rest[i]
+            elif t.startswith("--target="):
+                ns.target = t.split("=", 1)[1]
+            else:
+                return None
+            i += 1
+        return cmd_apply, ns, ns.quiet
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
+    fast = _fast_dispatch(list(sys.argv[1:] if argv is None else argv))
+    if fast is not None:
+        func, args, quiet = fast
+        if quiet:
+            devnull = open(os.devnull, "w")
+            sys.stdout = devnull
+            sys.stderr = devnull
+        ensure_dirs()
+        return int(func(args))
     parser = build_parser()
     args = parser.parse_args(argv)
     if getattr(args, "quiet", False):

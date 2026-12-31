@@ -13,7 +13,13 @@ SYSTEMD_USER_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config
 
 
 def _project_cli() -> Path:
-    return Path(__file__).resolve().parent.parent / "kitty_fundo_cli.py"
+    from .paths import LAUNCHER, cli_path, record_location
+    if not LAUNCHER.exists():
+        try:
+            record_location()
+        except Exception:
+            pass
+    return LAUNCHER if LAUNCHER.exists() else cli_path()
 
 
 def _python() -> str:
@@ -39,7 +45,7 @@ After=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart={py} {cli} apply --all --quiet --no-notify
+ExecStart={py} {cli} apply --all --quiet --no-notify --rotation
 """
     # OnUnitActiveSec faz repetir após cada execução; OnBootSec dá um primeiro disparo.
     timer = f"""[Unit]
@@ -99,6 +105,17 @@ def install_units(minutes: int | None = None, *, enable: bool = True, start: boo
         result["steps"].append({"restart": st})
         result["ok"] = result["ok"] and bool(st.get("ok"))
     return result
+
+
+def sync_rotation(cfg) -> dict:
+    """Sincroniza as units systemd com o toggle da config (usado no save).
+
+    O bug era: salvar a config com auto_rotate desligado nao parava o timer
+    (que seguia aplicando a cada 5 min), e ligar nao criava o timer.
+    """
+    if getattr(cfg, "auto_rotate_enabled", False):
+        return install_units(minutes=cfg.auto_rotate_minutes, enable=True, start=True)
+    return disable_rotation(stop=True, disable=True)
 
 
 def disable_rotation(*, stop: bool = True, disable: bool = True) -> dict:

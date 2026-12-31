@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import BACKGROUND_CONF, KITTY_CONF, Config, ensure_dirs
+from .config import BACKGROUND_CONF, CURRENT_BACKGROUND_LINK, KITTY_CONF, Config, ensure_dirs, load_config
 
 
 def kitty_env() -> dict:
@@ -135,9 +135,21 @@ def ensure_kitty_remote_control() -> dict:
     ensure_dirs()
     KITTY_CONF.parent.mkdir(parents=True, exist_ok=True)
     if not KITTY_CONF.exists():
+        try:
+            _layout = str(load_config().background_layout or "scaled")
+        except Exception:
+            _layout = "scaled"
+        if not CURRENT_BACKGROUND_LINK.exists():
+            try:
+                from .picker import make_background
+                make_background(load_config())
+            except Exception:
+                pass
         KITTY_CONF.write_text(
             "allow_remote_control yes\n"
             "listen_on unix:/tmp/kitty_fundo-{kitty_pid}.sock\n"
+            f"background_image {CURRENT_BACKGROUND_LINK}\n"
+            f"background_image_layout {_layout}\n"
             "include kitty_fundo_keybinds.conf\n",
             encoding="utf-8",
         )
@@ -159,6 +171,29 @@ def ensure_kitty_remote_control() -> dict:
     # background.conf não é mais incluído (evita propagação via __watch_conf__)
     lines = [l for l in new_lines if l.strip() != "include background.conf"]
     if len(lines) != len(new_lines):
+        changed = True
+    # Janela nova nasce com foto: background_image aponta p/ o symlink estavel
+    # (current_background.png). Trocar o alvo do symlink NAO muda o conteudo
+    # do conf, entao o watch_conf nao recarrega as janelas existentes — elas
+    # seguem com o apply por janela; so as novas leem a imagem atual.
+    try:
+        layout = str(load_config().background_layout or "scaled")
+    except Exception:
+        layout = "scaled"
+    if not CURRENT_BACKGROUND_LINK.exists():
+        try:
+            from .picker import make_background
+            make_background(load_config())
+        except Exception:
+            pass
+    desired_bg = [f"background_image {CURRENT_BACKGROUND_LINK}", f"background_image_layout {layout}"]
+    stripped = [l for l in lines if not l.strip().startswith("background_image")]
+    if stripped != lines:
+        changed = True
+        lines = stripped
+    if not any(l.strip() == desired_bg[0] for l in lines):
+        ins = next((i for i, l in enumerate(lines) if "include" in l), len(lines))
+        lines[ins:ins] = desired_bg
         changed = True
     if changed:
         KITTY_CONF.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")

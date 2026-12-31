@@ -137,6 +137,10 @@ python3 /home/cas/kitty/kitty_fundo_cli.py fetch
 python3 /home/cas/kitty/kitty_fundo_cli.py fetch --no-image
 python3 /home/cas/kitty/kitty_fundo_cli.py fetch --image /caminho/foto.png
 neofetch   # wrapper em ~/.local/bin/neofetch -> chama o fetch acima
+
+# hook de abertura (register + apply em fork + NeoKit, 1 processo só)
+python3 /home/cas/kitty/kitty_fundo_cli.py startup
+neokit   # ~/.local/bin/neokit -> kfundo neokit
 ```
 
 Debug:
@@ -161,6 +165,7 @@ Não precisa ficar rodando. Use para configurar pasta/escurecimento, ver termina
 - Aplica só no alvo: `kitten @ --to unix:/tmp/kitty_fundo-<pid>.sock set-background-image --match id:$KITTY_WINDOW_ID`.
 - **Não usa `background.conf` global**: `ensure-remote` remove `include background.conf` do `kitty.conf` (evita `__watch_conf__` propagar para todas as janelas). O apply é por janela via `kitten @ --match id:...`, inclusive para janelas abertas antes do hook (descobertas por `kitten @ ls` + sockets em `/tmp`).
 - Lock `~/.local/state/kitty_fundo/apply.lock` evita fila/acúmulo quando atalhos são pressionados repetidamente.
+- Janelas novas abrem com a foto na hora: o `ensure-remote` grava `background_image` (symlink estável `~/.cache/kitty_fundo/current_background.png`) + layout no `kitty.conf`; o hook do shell então registra/aplica por janela com `kfundo startup`.
 - Imagens corrompidas na pasta são ignoradas com retry automático (não quebra o apply/rotação).
 
 ## Config/estado
@@ -175,6 +180,7 @@ Não precisa ficar rodando. Use para configurar pasta/escurecimento, ver termina
 - O pacote `neofetch` do sistema foi substituído por um wrapper `~/.local/bin/neofetch` que chama `kitty_fundo_cli.py fetch` (foto via `kitten icat` + infos do sistema), evitando o bug do neofetch upstream (timeout 0.05s no CSI 14t em Wayland/KDE sem xdotool/xwininfo, que fazia cair em ASCII).
 - `neofetch` (comando `neofetch`) também gera/aplica imagem tratada (darken/lighten) e atualiza `~/.config/neofetch/config.conf`.
 - O wrapper antigo `~/.config/neofetch_fundo/*` foi desativado (alias removido do `~/.profile`); legado salvo como `neokit_compat.py` / `neokit_legacy.py` (NeoKit).
+- Comando `neokit` avulso em `~/.local/bin/neokit` (chama `kfundo neokit`). O resize da foto do NeoKit fica em cache em `~/.cache/kitty_fundo/neokit_display.png` e só é refeito quando a foto/o tamanho muda — abertura rápida, conversão preservada.
 
 ## Rotação automática (opcional, systemd --user)
 
@@ -190,6 +196,7 @@ Usa `kitty-fundo-rotate.timer` + `kitty-fundo-rotate.service` (user). Janelas an
 
 - Janelas abertas antes da mudança de `listen_on`/hook precisam ser reabertas (instância antiga sem socket não é controlável por remote control).
 - Serviço systemd da GUI é **opcional** (`install-service`) e não faz parte do fluxo padrão.
+- Garuda/Arch `.bashrc: erro de sintaxe próximo ao token inesperado '('` na linha do wrapper `apt`: a distro cria o alias `apt` (para `man pacman`), o que quebra uma definição `apt() {...}` em shell interativo. O bloco gerado agora usa `function apt() {...}` — reaplique os ajustes de terminal na GUI para regenerar.
 - Config/estado: `~/.config/kitty_fundo/config.json`, `~/.cache/kitty_fundo/backgrounds/`, `~/.cache/kitty_fundo/current_background.png` (symlink estável), `~/.local/state/kitty_fundo/kitty_fundo.log`.
 
 ## WebP animado
@@ -241,10 +248,12 @@ kitty_fundo_cli.py     CLI principal (apply, status, diagnose, relocate, rotate,
 kitty_bg/              núcleo Python
   config.py            configuração (~/.config/kitty_fundo/config.json)
   paths.py             launcher estável (~/.local/bin/kfundo) + location.json
+  cli_parser.py        definições do argparse (extraído de kitty_fundo_cli.py)
   picker.py            escolha/escurecimento/redimensionamento das fotos
   kitty_ctl.py         detecção de janelas e comandos do kitty (remote control)
   manager.py           aplica fundo por janela/slot/all
   neokit.py            "fetch" com foto + infos do sistema
+  fetch.py             shim de compat. -> neokit.py
   rotation.py          rotação automática (systemd --user)
   terminal_tweaks.py   hook do shell, prompt e blocos gerenciados
   diagnostics.py       log e diagnóstico
@@ -252,7 +261,7 @@ kitty_fundo_app.py     GUI (PyQt6) opcional
 bin/                   scripts dos atalhos globais
 install.py / install.sh / bootstrap.sh   instalação local e remota
 debug_*.py             scripts de depuração (referência)
-kitty_src/             cópia da árvore do app (referência)
+kitty_src/             cópia sincronizada da árvore do app (referência; espelho da raiz)
 ```
 
 ## Uso livre

@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec python3 "/home/cas/kitty/kitty_fundo_cli.py" apply --target 5 --quiet
+exec "${KFUNDO:-$HOME/.local/bin/kfundo}" apply --target 5 --quiet

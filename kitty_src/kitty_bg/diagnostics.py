@@ -14,8 +14,32 @@ from .kitty_ctl import kitty_env, inside_kitty, list_kitty_windows
 from .picker import _magick_bin, list_images
 
 
+_LOG_MAX_BYTES = 1_048_576  # 1 MiB: rota o log (apply roda a cada 5 min + a cada shell)
+_LOG_KEEP_BYTES = 262_144  # mantem ~256 KiB apos rotacionar
+
+
+def _rotate_log_if_needed(path) -> None:
+    """Mantem o log limitado: o timer de rotacao grava a cada 5 min para sempre."""
+    try:
+        if not path.exists() or path.stat().st_size <= _LOG_MAX_BYTES:
+            return
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+        kept: list[str] = []
+        total = 0
+        for ln in reversed(lines[-2000:]):
+            total += len(ln.encode("utf-8", errors="ignore"))
+            if total > _LOG_KEEP_BYTES:
+                break
+            kept.append(ln)
+        kept.reverse()
+        path.write_text("".join(kept), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def log(msg: str, *, also_print: bool = False, data: dict | None = None) -> None:
     ensure_dirs()
+    _rotate_log_if_needed(LOG_FILE)
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     line = f"[{ts}] {msg}"
     if data is not None:

@@ -199,15 +199,8 @@ background_image $FUNDO
 background_image_layout scaled
 EOF
 
-    # kitty só lê o kitty.conf: sem este include o background.conf é ignorado.
-    touch "$CONF"
-    if ! grep -qxF 'include background.conf' "$CONF"; then
-        printf 'include background.conf\\n' >> "$CONF"
-    fi
-
-    for pid in $(pgrep -x kitty); do
-        kill -SIGUSR1 "$pid" 2>/dev/null
-    done
+    # aplicação por janela via CLI principal (sem background.conf global / SIGUSR1)
+    python3 {Path(__file__).resolve().parent / 'kitty_fundo_cli.py'} apply --all --quiet
 fi
 '''
         

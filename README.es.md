@@ -134,6 +134,10 @@ kfundo neofetch --source "/carpeta/o/foto" --darken 30 --save-config
 kfundo fetch
 kfundo fetch --no-image
 kfundo fetch --image /ruta/foto.png
+
+# hook de apertura (register + apply en fork + NeoKit, un solo proceso)
+kfundo startup
+neokit                  # ~/.local/bin/neokit -> kfundo neokit
 ```
 
 ## GUI (opcional)
@@ -153,6 +157,7 @@ La GUI tiene un selector de idioma (botones de banderas) arriba: inglés, portug
 - Aplica solo al objetivo: `kitten @ --to unix:/tmp/kitty_fundo-<pid>.sock set-background-image --match id:$KITTY_WINDOW_ID`.
 - **No usa `background.conf` global**: `ensure-remote` elimina `include background.conf` del `kitty.conf` (evita que `__watch_conf__` se propague a todas las ventanas). El apply es por ventana vía `kitten @ --match id:...`, incluso para ventanas abiertas antes del hook (descubiertas por `kitten @ ls` + sockets en `/tmp`).
 - El lock `~/.local/state/kitty_fundo/apply.lock` evita acumulación cuando se presionan los atajos repetidamente.
+- Las ventanas nuevas se abren con la foto al instante: `ensure-remote` escribe `background_image` (enlace estable `~/.cache/kitty_fundo/current_background.png`) + layout en `kitty.conf`; el hook del shell registra/aplica por ventana con `kfundo startup`.
 - Las imágenes corruptas en la carpeta se ignoran con reintento automático (no rompe el apply/rotación).
 
 ## Config/estado
@@ -168,6 +173,7 @@ La GUI tiene un selector de idioma (botones de banderas) arriba: inglés, portug
 - El paquete `neofetch` del sistema fue reemplazado por un wrapper `~/.local/bin/neofetch` que llama a `kitty_fundo_cli.py fetch` (foto vía `kitten icat` + info del sistema), evitando el bug del neofetch upstream (timeout de 0.05s en CSI 14t en Wayland/KDE sin xdotool/xwininfo, que hacía caer en ASCII).
 - `neofetch` también genera/aplica la imagen tratada (darken/lighten) y actualiza `~/.config/neofetch/config.conf`.
 - El wrapper antiguo `~/.config/neofetch_fundo/*` fue desactivado; legado guardado como `neokit_compat.py` / `neokit_legacy.py` (NeoKit).
+- Comando `neokit` independiente en `~/.local/bin/neokit` (llama a `kfundo neokit`). El resize de la foto del NeoKit se cachea en `~/.cache/kitty_fundo/neokit_display.png` y solo se reconvierte cuando cambia la foto/el tamaño: apertura rápida, conversión preservada.
 
 ## Rotación automática (opcional, systemd --user)
 
@@ -183,6 +189,7 @@ Usa `kitty-fundo-rotate.timer` + `kitty-fundo-rotate.service` (user). Las ventan
 
 - Las ventanas abiertas antes del cambio de `listen_on`/hook deben reabrirse (una instancia antigua sin socket no es controlable por remote control).
 - El servicio systemd de la GUI es **opcional** (`install-service`) y no forma parte del flujo estándar.
+- Garuda/Arch `.bashrc: syntax error near unexpected token '('` en la línea del wrapper `apt`: la distro crea un alias `apt` (a `man pacman`) que rompe una definición `apt() {...}` en shells interactivos. El bloque generado ahora usa `function apt() {...}`: reaplica los ajustes de terminal en la GUI para regenerarlo.
 
 ## WebP animado
 
@@ -227,10 +234,12 @@ kitty_fundo_cli.py     CLI principal (apply, status, diagnose, relocate, rotate,
 kitty_bg/              núcleo Python
   config.py            configuración (~/.config/kitty_fundo/config.json)
   paths.py             launcher estable (~/.local/bin/kfundo) + location.json
+  cli_parser.py        definiciones de argparse (extraído de kitty_fundo_cli.py)
   picker.py            elección/oscurecimiento/redimensionado de las fotos
   kitty_ctl.py         detección de ventanas y comandos de kitty (remote control)
   manager.py           aplica fondo por ventana/slot/all
   neokit.py            "fetch" con foto + info del sistema
+  fetch.py             shim de compat. -> neokit.py
   rotation.py          rotación automática (systemd --user)
   terminal_tweaks.py   hook del shell, prompt y bloques gestionados
   diagnostics.py       log y diagnóstico
@@ -239,7 +248,7 @@ kitty_fundo_app.py     GUI (PyQt6) opcional
 bin/                   scripts de los atajos globales
 install.py / install.sh / bootstrap.sh   instalación local y remota
 debug_*.py             scripts de depuración (referencia)
-kitty_src/             copia del árbol de la app (referencia)
+kitty_src/             copia sincronizada del árbol de la app (referencia; espejo de la raíz)
 ```
 
 ## Uso libre

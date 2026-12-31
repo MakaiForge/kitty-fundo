@@ -562,40 +562,40 @@ def render_terminal_block(settings: dict) -> str:
     R = "\\033[0m"
     if bool(s.get("sudo_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("sudo_emoji_icon", "⚠️") or "⚠️"))[:8]
-        lines.append(f"sudo() {{ printf '{C}{icon}  sudo: executando com privilégios...{R}\\n' >&2; command sudo \"$@\"; local r=$?; if [ $r -ne 0 ]; then printf '\\033[1;31m❌ sudo: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+        lines.append(f"function sudo() {{ printf '{C}{icon}  sudo: executando com privilégios...{R}\\n' >&2; command sudo \"$@\"; local r=$?; if [ $r -ne 0 ]; then printf '\\033[1;31m❌ sudo: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # package manager emoji
     if bool(s.get("pkg_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("pkg_emoji_icon", "📦") or "📦"))[:8]
         for mgr in ["pacman", "yay", "paru", "apt", "dnf", "zypper", "brew"]:
-            lines.append(f"{mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: concluído ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+            lines.append(f"function {mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: concluído ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # git emoji
     if bool(s.get("git_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("git_emoji_icon", "🌿") or "🌿"))[:8]
-        lines.append(f"git() {{ printf '{C}{icon}  git:{R} %s\\n' \"$*\" >&2; command git \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  git: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ git: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+        lines.append(f"function git() {{ printf '{C}{icon}  git:{R} %s\\n' \"$*\" >&2; command git \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  git: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ git: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # docker emoji
     if bool(s.get("docker_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("docker_emoji_icon", "🐳") or "🐳"))[:8]
-        lines.append(f"docker() {{ printf '{C}{icon}  docker:{R} %s\\n' \"$*\" >&2; command docker \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  docker: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ docker: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+        lines.append(f"function docker() {{ printf '{C}{icon}  docker:{R} %s\\n' \"$*\" >&2; command docker \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  docker: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ docker: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # ssh emoji
     if bool(s.get("ssh_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("ssh_emoji_icon", "🌐") or "🌐"))[:8]
-        lines.append(f"ssh() {{ printf '{C}{icon}  ssh:{R} %s\\n' \"$*\" >&2; command ssh \"$@\"; }}")
+        lines.append(f"function ssh() {{ printf '{C}{icon}  ssh:{R} %s\\n' \"$*\" >&2; command ssh \"$@\"; }}")
 
     # npm/yarn/pnpm emoji
     if bool(s.get("npm_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("npm_emoji_icon", "📜") or "📜"))[:8]
         for mgr in ["npm","pnpm","yarn","bun"]:
-            lines.append(f"{mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+            lines.append(f"function {mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # python/pip emoji
     if bool(s.get("python_emoji")):
         icon = re.sub(r'[`$\\\"\';\n\r\t]', '', str(s.get("python_emoji_icon", "🐍") or "🐍"))[:8]
         for mgr in ["python","python3","pip","pip3"]:
-            lines.append(f"{mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro ('\"$r\"'){R}\\n' >&2; fi; return $r; }}")
+            lines.append(f"function {mgr}() {{ printf '{C}{icon}  {mgr}:{R} %s\\n' \"$*\" >&2; command {mgr} \"$@\"; local r=$?; if [ $r -eq 0 ]; then printf '{C}{icon}  {mgr}: ok ✅{R}\\n' >&2; else printf '\\033[1;31m❌ {mgr}: erro (%s){R}\\n' \"$r\" >&2; fi; return $r; }}")
 
     # command not found
     if bool(s.get("cmd_not_found_fun")):
@@ -730,12 +730,18 @@ def remove_prompt_block(rc_path: Path) -> dict:
 def build_hook_block(*, run_neokit: bool = True, run_apply: bool = True) -> str:
     launcher = _launcher()
     lines = [HOOK_START]
+    lines.append('case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac')
     lines.append(f'if [ -n "$KITTY_PID" ] && [ -x "{launcher}" ]; then')
-    lines.append(f'    "{launcher}" register --quiet >/dev/null 2>&1')
-    if run_apply:
-        lines.append(f'    ("{launcher}" apply --quiet --no-notify >/dev/null 2>&1 &)')
-    if run_neokit:
-        lines.append(f'    [[ $- == *i* ]] && "{launcher}" neokit 2>/dev/null')
+    if run_apply and run_neokit:
+        # 1 processo so: register + apply em fork + neokit (startup pula
+        # o neokit sem tty; o gate de interatividade esta no bloco gerado)
+        lines.append(f'    [[ $- == *i* ]] && "{launcher}" startup 2>/dev/null || "{launcher}" register --quiet >/dev/null 2>&1')
+    else:
+        lines.append(f'    "{launcher}" register --quiet >/dev/null 2>&1')
+        if run_apply:
+            lines.append(f'    ("{launcher}" apply --quiet --no-notify >/dev/null 2>&1 &)')
+        if run_neokit:
+            lines.append(f'    [[ $- == *i* ]] && "{launcher}" neokit 2>/dev/null')
     lines.append('fi')
     return "\n".join(lines) + "\n"
 

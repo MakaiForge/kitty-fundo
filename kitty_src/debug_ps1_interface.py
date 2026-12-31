@@ -71,6 +71,19 @@ def main():
         checks.append(ok(f'gui_has_{attr}', has))
 
     # starship warning text is NEW
+    # (nao depende de interacao: abre a aba Terminal p/ disparar o preenchimento)
+    try:
+        for _i in range(w.tabs.count()):
+            if w.tabs.tabText(_i) == 'Terminal':
+                w.tabs.setCurrentIndex(_i); break
+        app.processEvents()
+        try:
+            w._on_term_setting_changed()
+        except Exception:
+            pass
+        app.processEvents()
+    except Exception:
+        pass
     warn = w.starship_warn.text() if hasattr(w,'starship_warn') else ''
     checks.append(ok('gui_warn_is_new_text', ('starship.toml' in warn.lower() or 'nome/emoji/cor' in warn.lower() or 'ps1' in warn.lower() or 'starship desligado' in warn.lower() or 'serão aplicados' in warn.lower()), f'warn={warn[:120]}'))
 

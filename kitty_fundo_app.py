@@ -1132,7 +1132,8 @@ class MainWindow(QMainWindow):
                 demo.append("(aliases git: gs ga gc gp gl gd)")
 
             # preview colorido (renderiza escapes PS1 como cores reais)
-            rendered_prompt = self._ps1_escapes_to_ansi(prompt_preview)
+            # (a variavel real e `preview`, vinda de build_ps1 acima)
+            rendered_prompt = self._ps1_escapes_to_ansi(preview)
             # tenta também extrair PS1 real do bloco
             ps1_line = ''
             for _ln in block.splitlines():
@@ -1435,6 +1436,9 @@ class MainWindow(QMainWindow):
             name = self.tabs.tabText(idx)
             if name == 'Terminal' and hasattr(self, 'refresh_command_table'):
                 self.refresh_command_table()
+                # garante preview/aviso preenchidos ao abrir a aba (o timer de
+                # 200ms em _build_terminal_tab pode disparar antes do layout)
+                self._on_term_setting_changed()
         except Exception:
             pass
 
@@ -1686,6 +1690,11 @@ class MainWindow(QMainWindow):
         if errs:
             QMessageBox.warning(self, "Config inválida", "\n".join(errs)); return
         ensure_dirs(); ensure_kitty_remote_control(); save_config(cfg)
+        try:
+            from kitty_bg.rotation import sync_rotation
+            sync_rotation(cfg)
+        except Exception as e:
+            log(f"aviso: nao sincronizei o timer de rotacao: {e}")
         log(f"config salva: {config_summary(cfg)}")
         self.status.setText("Config salva em ~/.config/kitty_fundo/config.json")
         self.refresh_info()

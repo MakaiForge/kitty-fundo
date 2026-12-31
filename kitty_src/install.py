@@ -128,10 +128,13 @@ def ensure_runtime_setup() -> None:
         generate_keybinds_conf, ensure_keybinds_include,
     )
     from kitty_bg.kitty_ctl import ensure_kitty_remote_control
+    from kitty_bg.paths import record_location
 
     ensure_dirs()
     cfg = load_config()
     save_config(cfg)
+    loc = record_location(ROOT)
+    print(f"[install] launcher estável: {loc.get('launcher')} (raiz={loc.get('root')})")
     rc = ensure_kitty_remote_control()
     print(f"[install] kitty remote control: {rc}")
     kb = generate_keybinds_conf(cfg)
@@ -179,6 +182,15 @@ def main() -> int:
     ensure_runtime_setup()
 
     cli = ROOT / "kitty_fundo_cli.py"
+    try:
+        warm_cmd = [sys.executable, str(cli), "warm", "--count", "12"]
+        if has("nice"):
+            warm_cmd = ["nice", "-n", "10", *warm_cmd]
+        subprocess.Popen(warm_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print("[install] cache de fundos preparado em segundo plano (baixa prioridade).")
+    except Exception as exc:
+        print(f"[install] aviso: cache em segundo plano falhou: {exc}")
+
     print("\n[install] instalando hook + atalhos globais...")
     result = subprocess.run([sys.executable, str(cli), "install-shortcuts"], check=False)
     print(f"[install] install-shortcuts rc={result.returncode}")

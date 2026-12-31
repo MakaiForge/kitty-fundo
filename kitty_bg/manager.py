@@ -54,7 +54,10 @@ def register_current_window() -> dict:
                 rec["apply_count"] = int(old.get("apply_count", 0))
             except Exception:
                 pass
-        path.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        # escrita atomica (tmp+replace): shells concorrentes nao leem JSON truncado
+        _tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        _tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _tmp.replace(path)
         rec["registry_file"] = str(path)
         rec["ok"] = True
     else:
@@ -111,7 +114,38 @@ def cleanup_registry() -> list[str]:
     return removed
 
 
-def list_registered_windows(*, cleanup: bool = True) -> list[dict]:
+def _window_belongs_to_pid(kitty_pid: str | int | None, window_id: str | int | None) -> bool:
+    """True se a janela existe na instancia kitty_pid (via remote control).
+
+    Registro fantasma tem PID de uma instancia kitty mas window_id de OUTRA
+    (window_ids sao por-instancia: 1,2,3...). 'apply --all' agrupava janelas
+    de instancias distintas e o registro contaminado falhava para sempre
+    ('PID ausente ou morto'), envenenando rotacao/all. Sem prova contraria
+    (remote control indisponivel), mantem o registro (nao apaga na duvida).
+    """
+    if not kitty_pid or window_id is None or str(window_id) == "":
+        return True
+    try:
+        from .kitty_ctl import list_kitty_windows
+        res = list_kitty_windows()
+    except Exception:
+        return True
+    if not res.get("ok"):
+        return True
+    # so considera prova o que o remote control nao alcancou: se a instancia
+    # do registro nem aparece nas janelas vivas, o registro e fantasma.
+    seen_pids = {str(w.get("kitty_pid")) for w in res.get("windows", []) if w.get("kitty_pid")}
+    if str(kitty_pid) not in seen_pids:
+        return False
+    return any(
+        str(w.get("kitty_pid")) == str(kitty_pid) and str(w.get("window_id")) == str(window_id)
+        for w in res.get("windows", [])
+    )
+
+
+def list_registered_windows(*, cleanup: bool = True, validate_live: bool = True) -> list[dict]:
+    # validate_live=False: so limpa PIDs mortos (sem chamar o remote control).
+    # Usado por `status`, que so precisa mostrar o registry, nao apagar registros.
     if cleanup:
         cleanup_registry()
     ensure_registry()
@@ -128,6 +162,15 @@ def list_registered_windows(*, cleanup: bool = True) -> list[dict]:
         has_socket = os.path.exists(f"/tmp/kitty_fundo-{data.get('kitty_pid')}.sock")
         env = kitty_env()
         is_current = str(env.get("KITTY_PID")) == str(data.get("kitty_pid")) and str(env.get("KITTY_WINDOW_ID")) == str(data.get("window_id"))
+        # Registro fantasma: window_id de OUTRA instancia kitty colado neste PID
+        # (apply --all agrupou janelas de instancias distintas). O PID esta vivo
+        # mas a janela nao existe NELE -> remove e nao envenena rotacao/all.
+        if validate_live and not is_current and not _window_belongs_to_pid(data.get("kitty_pid"), data.get("window_id")):
+            try:
+                p.unlink()
+            except Exception:
+                pass
+            continue
         data["controllable"] = has_usable_listen or has_socket or is_current
         rows.append(data)
     # ordena por created_at (estável) e depois por window_id
@@ -187,7 +230,7 @@ def resolve_target(selector: str | None) -> dict:
         live = _live_window_records()
         seen = {str(w.get("window_id")) for w in live}
         merged = list(live)
-        for reg in list_registered_windows(cleanup=False):
+        for reg in list_registered_windows(cleanup=True):
             wid = str(reg.get("window_id"))
             if wid in seen:
                 continue
